@@ -3,45 +3,61 @@ package com.example.myapplication.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.myapplication.data.firebase.FirebaseManager
+import com.example.myapplication.data.model.Category
 import com.example.myapplication.data.model.DatabaseMode
+import com.example.myapplication.data.model.Tag
 import com.example.myapplication.data.model.User
-import com.google.firebase.auth.GoogleAuthProvider
+import com.example.myapplication.data.supabase.SupabaseLogService
+import com.example.myapplication.data.supabase.SupabaseLoginResult
+import com.example.myapplication.data.supabase.SupabaseManager
+import com.example.myapplication.util.NetworkUtils
+import com.example.myapplication.util.PasswordUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.tasks.await
-import org.mindrot.jbcrypt.BCrypt
 
 private val Context.dataStore by preferencesDataStore(name = "user_prefs")
-
-data class GoogleUserData(
-    val uid: String,
-    val email: String,
-    val displayName: String?,
-    val photoUrl: String?
-)
 
 class UserManager(
     private val context: Context,
     private val logDao: LogDao,
+    private val supabaseLogService: SupabaseLogService,
     private val databaseManager: DatabaseManager
 ) {
-
-    private val USER_ID_KEY = longPreferencesKey("user_id")
+    private val USER_ID_KEY = stringPreferencesKey("user_id")
     private val USERNAME_KEY = stringPreferencesKey("username")
     private val DATABASE_MODE_KEY = stringPreferencesKey("database_mode")
-    private val IS_GOOGLE_AUTH_KEY = booleanPreferencesKey("is_google_auth")
-    private val GOOGLE_EMAIL_KEY = stringPreferencesKey("google_email")
-    private val GOOGLE_NAME_KEY = stringPreferencesKey("google_name")
-    private val GOOGLE_PHOTO_KEY = stringPreferencesKey("google_photo")
-    private val FIREBASE_UID_KEY = stringPreferencesKey("firebase_uid")
+    private val MUST_CHANGE_PASSWORD_KEY = booleanPreferencesKey("must_change_password")
+    private val SUPABASE_TOKEN_KEY = stringPreferencesKey("supabase_token")
 
-    val loggedInUserId: Flow<Long?> = context.dataStore.data.map { prefs ->
+    init {
+        supabaseLogService.setTokenProvider {
+            context.dataStore.data.first()[SUPABASE_TOKEN_KEY]
+        }
+        supabaseLogService.setTokenUpdatedListener { newToken ->
+            context.dataStore.edit { prefs ->
+                prefs[SUPABASE_TOKEN_KEY] = newToken
+                prefs[MUST_CHANGE_PASSWORD_KEY] = false
+            }
+        }
+        supabaseLogService.setNetworkAvailabilityProvider {
+            isInternetAvailable()
+        }
+        supabaseLogService.setSessionExpiredListener {
+            context.dataStore.edit { prefs ->
+                prefs.remove(USER_ID_KEY)
+                prefs.remove(USERNAME_KEY)
+                prefs.remove(MUST_CHANGE_PASSWORD_KEY)
+                prefs.remove(SUPABASE_TOKEN_KEY)
+            }
+        }
+    }
+
+    fun isInternetAvailable(): Boolean = NetworkUtils.isInternetAvailable(context)
+
+    val loggedInUserId: Flow<String?> = context.dataStore.data.map { prefs ->
         prefs[USER_ID_KEY]
     }
 
@@ -49,366 +65,315 @@ class UserManager(
         prefs[USERNAME_KEY]
     }
 
+    val mustChangePassword: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[MUST_CHANGE_PASSWORD_KEY] ?: false
+    }
+
     val databaseMode: Flow<DatabaseMode> = context.dataStore.data.map { prefs ->
         val modeStr = prefs[DATABASE_MODE_KEY] ?: DatabaseMode.LOCAL.name
         try {
             DatabaseMode.valueOf(modeStr)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             DatabaseMode.LOCAL
         }
     }
 
-    val googleUser: Flow<GoogleUserData?> = context.dataStore.data.map { prefs ->
-        val email = prefs[GOOGLE_EMAIL_KEY]
-        val uid = prefs[FIREBASE_UID_KEY]
-        if (!email.isNullOrBlank() && !uid.isNullOrBlank()) {
-            GoogleUserData(
-                uid = uid,
-                email = email,
-                displayName = prefs[GOOGLE_NAME_KEY],
-                photoUrl = prefs[GOOGLE_PHOTO_KEY]
-            )
-        } else {
-            null
-        }
-    }
-
-    val firebaseUid: Flow<String> = context.dataStore.data.map { prefs ->
-        val savedUid = prefs[FIREBASE_UID_KEY]
-        if (!savedUid.isNullOrBlank()) {
-            savedUid
-        } else {
-            val localUserId = prefs[USER_ID_KEY] ?: 1L
-            "user_$localUserId"
-        }
-    }
-
     suspend fun setDatabaseMode(mode: DatabaseMode) {
+        if (mode == DatabaseMode.LOCAL) {
+            supabaseLogService.clearWorkspaceError()
+        }
         context.dataStore.edit { prefs ->
             prefs[DATABASE_MODE_KEY] = mode.name
         }
     }
 
-    private fun hashPassword(password: String): String {
-        return BCrypt.hashpw(password, BCrypt.gensalt())
-    }
+    suspend fun hasAnyLocalUsers(): Boolean = logDao.getUserCount() > 0
 
-    private fun checkPassword(password: String, hashed: String): Boolean {
-        return try {
-            if (hashed.isBlank()) false else BCrypt.checkpw(password, hashed)
-        } catch (e: Exception) {
-            android.util.Log.e("UserManager", "Password check failed", e)
-            password == hashed
+    suspend fun validateSessionOnStartup() {
+        val userId = loggedInUserId.first()
+        if (userId.isNullOrBlank()) return
+        if (databaseMode.first() != DatabaseMode.SUPABASE) return
+        if (!SupabaseManager.isConfigured()) return
+
+        if (!supabaseLogService.hasActiveSession()) {
+            logout()
+            return
+        }
+
+        if (!isInternetAvailable()) {
+            supabaseLogService.reportOffline("No internet connection. Cannot reach Supabase server.")
+            return
+        }
+
+        val remoteUser = supabaseLogService.fetchMe()
+        if (remoteUser != null) {
+            val byId = logDao.getUserById(remoteUser.id)
+            if (byId != null) {
+                logDao.updateUser(
+                    remoteUser.copy(passwordHash = byId.passwordHash)
+                )
+            } else if (logDao.getUserByUsername(remoteUser.username) == null) {
+                logDao.insertUser(remoteUser)
+            }
+            val currentToken = supabaseLogService.getActiveToken()
+            saveSession(
+                userId = remoteUser.id,
+                username = remoteUser.username,
+                mustChangePassword = remoteUser.mustChangePassword,
+                supabaseToken = currentToken
+            )
+        } else if (!supabaseLogService.hasActiveSession()) {
+            // Session was rejected by lb_me as expired/invalid; ensure local state is cleared.
+            logout()
         }
     }
 
-    suspend fun login(username: String, passwordPlain: String): Boolean {
-        return try {
-            val user = logDao.getUserByUsername(username)
-            
-            if (user != null && checkPassword(passwordPlain, user.passwordHash)) {
-                context.dataStore.edit { prefs ->
-                    prefs[USER_ID_KEY] = user.id
-                    prefs[USERNAME_KEY] = user.username
-                    
-                    if (!user.googleEmail.isNullOrBlank()) {
-                        prefs[IS_GOOGLE_AUTH_KEY] = true
-                        prefs[GOOGLE_EMAIL_KEY] = user.googleEmail
-                        prefs[GOOGLE_NAME_KEY] = user.googleDisplayName ?: user.username
-                        prefs[FIREBASE_UID_KEY] = user.googleUid ?: ("google_" + user.googleEmail.replace("@", "_").replace(".", "_"))
-                    } else {
-                        prefs[IS_GOOGLE_AUTH_KEY] = false
-                        prefs.remove(GOOGLE_EMAIL_KEY)
-                        prefs.remove(GOOGLE_NAME_KEY)
-                        prefs.remove(GOOGLE_PHOTO_KEY)
-                    }
+    private suspend fun seedLocalDefaultsIfEmpty(userId: String) {
+        if (logDao.getCategoryCount(userId) == 0) {
+            val defaultCategories = listOf(
+                Category(userId = userId, name = "General", color = "#3b82f6"),
+                Category(userId = userId, name = "System", color = "#10b981"),
+                Category(userId = userId, name = "Download", color = "#f59e0b"),
+                Category(userId = userId, name = "API", color = "#8b5cf6"),
+                Category(userId = userId, name = "Temp", color = "#ef4444")
+            )
+            defaultCategories.forEach { logDao.insertCategory(it) }
+        }
+        if (logDao.getAllTags(userId).first().isEmpty()) {
+            val defaultTags = listOf(
+                Tag(userId = userId, name = "important", color = "#ef4444"),
+                Tag(userId = userId, name = "network", color = "#3b82f6"),
+                Tag(userId = userId, name = "review", color = "#f59e0b"),
+                Tag(userId = userId, name = "resolved", color = "#10b981")
+            )
+            defaultTags.forEach { logDao.insertTag(it) }
+        }
+    }
 
-                    if (!prefs.contains(DATABASE_MODE_KEY)) {
-                        prefs[DATABASE_MODE_KEY] = if (!user.googleEmail.isNullOrBlank()) {
-                            DatabaseMode.GOOGLE_CLOUD.name
-                        } else {
-                            DatabaseMode.LOCAL.name
-                        }
-                    }
+    suspend fun login(username: String, passwordPlain: String): Pair<Boolean, String?> {
+        return try {
+            val cleanUsername = username.trim()
+            if (cleanUsername.isBlank() || passwordPlain.isBlank()) {
+                return Pair(false, "Username and password are required")
+            }
+
+            val mode = databaseMode.first()
+            if (mode == DatabaseMode.SUPABASE) {
+                if (!SupabaseManager.isConfigured()) {
+                    return Pair(
+                        false,
+                        "Supabase is not configured. Set SUPABASE_KEY in Secrets panel or switch to Local SQLite."
+                    )
                 }
-                true
+                return when (val result = supabaseLogService.login(cleanUsername, passwordPlain)) {
+                    is SupabaseLoginResult.Success -> {
+                        val remoteUser = result.user
+                        val byId = logDao.getUserById(remoteUser.id)
+                        val byName = logDao.getUserByUsername(remoteUser.username)
+                        if (byId != null) {
+                            logDao.updateUser(
+                                remoteUser.copy(
+                                    passwordHash = byId.passwordHash
+                                )
+                            )
+                        } else if (byName == null) {
+                            logDao.insertUser(remoteUser)
+                        }
+                        supabaseLogService.setSessionToken(result.sessionToken)
+                        saveSession(
+                            userId = remoteUser.id,
+                            username = remoteUser.username,
+                            mustChangePassword = remoteUser.mustChangePassword,
+                            supabaseToken = result.sessionToken
+                        )
+                        Pair(true, null)
+                    }
+                    is SupabaseLoginResult.Failure -> Pair(false, result.message)
+                }
+            }
+
+            val user = logDao.getUserByUsername(cleanUsername)
+                ?: if (cleanUsername != cleanUsername.lowercase()) {
+                    logDao.getUserByUsername(cleanUsername.lowercase())
+                } else {
+                    null
+                }
+
+            if (user != null && PasswordUtils.checkPassword(passwordPlain, user.passwordHash)) {
+                seedLocalDefaultsIfEmpty(user.id)
+                saveSession(user.id, user.username, user.mustChangePassword)
+                Pair(true, null)
             } else {
-                false
+                Pair(false, "Invalid username or password")
             }
         } catch (e: Exception) {
             android.util.Log.e("UserManager", "Login failed", e)
-            false
+            Pair(false, e.localizedMessage ?: "Login failed")
         }
     }
 
-    suspend fun register(username: String, passwordPlain: String): Boolean {
-        return try {
-            val existingUser = logDao.getUserByUsername(username)
-            if (existingUser != null) return false
-            
-            val user = User(username = username, passwordHash = hashPassword(passwordPlain))
-            val userId = logDao.insertUser(user)
-            
-            if (userId > 0) {
-                context.dataStore.edit { prefs ->
-                    prefs[USER_ID_KEY] = userId
-                    prefs[USERNAME_KEY] = username
-                    prefs[IS_GOOGLE_AUTH_KEY] = false
-                    if (!prefs.contains(DATABASE_MODE_KEY)) {
-                        prefs[DATABASE_MODE_KEY] = DatabaseMode.LOCAL.name
-                    }
-                }
-                true
-            } else {
-                false
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("UserManager", "Registration failed", e)
-            false
-        }
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun register(username: String, passwordPlain: String): Pair<Boolean, String?> {
+        return Pair(false, "Public registration is closed. Only an administrator can create new accounts.")
     }
 
-    suspend fun loginWithGoogle(
-        idToken: String?,
-        email: String,
-        displayName: String?,
-        photoUrl: String?,
-        preferCloudDb: Boolean = true,
-        customUsername: String? = null
-    ): Pair<Boolean, String?> {
+    suspend fun bootstrapLocalAdmin(passwordPlain: String, username: String = "admin"): Pair<Boolean, String?> {
         return try {
-            var finalUid = ""
-
-            // 1. Try Firebase Auth with Google Credential if idToken is available
-            val auth = FirebaseManager.getAuth()
-            if (auth != null && !idToken.isNullOrBlank()) {
-                try {
-                    val credential = GoogleAuthProvider.getCredential(idToken, null)
-                    val authResult = auth.signInWithCredential(credential).await()
-                    finalUid = authResult.user?.uid ?: ""
-                } catch (e: Exception) {
-                    android.util.Log.w("UserManager", "Firebase signInWithCredential failed, attempting direct UID", e)
-                }
+            if (databaseMode.first() != DatabaseMode.LOCAL) {
+                return Pair(false, "Public registration is closed. Only an administrator can create new accounts.")
             }
-
-            if (finalUid.isBlank()) {
-                finalUid = "google_" + email.replace("@", "_").replace(".", "_")
+            if (logDao.getUserCount() > 0) {
+                return Pair(false, "Public registration is closed. Only an administrator can create new accounts.")
             }
-
-            // 2. Check if an account is already linked to this Google account
-            var user: User? = logDao.getUserByGoogleAccount(email, finalUid) ?: logDao.getUserByGoogleEmail(email)
-
-            if (user == null) {
-                // If custom username requested, try to link or create with it
-                val desiredUsername = customUsername?.trim()?.takeIf { it.isNotBlank() }
-                if (desiredUsername != null) {
-                    val existingUser = logDao.getUserByUsername(desiredUsername)
-                    if (existingUser != null) {
-                        // If this existing user is already linked to ANOTHER Google email
-                        if (!existingUser.googleEmail.isNullOrBlank() && !existingUser.googleEmail.equals(email, ignoreCase = true)) {
-                            return Pair(false, "Username '$desiredUsername' is already linked to a different Google account.")
-                        }
-                        // Link this Google account to the existing username!
-                        val updated = existingUser.copy(
-                            googleEmail = email,
-                            googleUid = finalUid,
-                            googleDisplayName = displayName ?: existingUser.username
-                        )
-                        logDao.updateUser(updated)
-                        user = updated
-                    } else {
-                        // Create brand new user with requested username
-                        val newUser = User(
-                            username = desiredUsername,
-                            passwordHash = "",
-                            googleEmail = email,
-                            googleUid = finalUid,
-                            googleDisplayName = displayName ?: desiredUsername
-                        )
-                        val newId = logDao.insertUser(newUser)
-                        user = newUser.copy(id = newId)
-                    }
-                } else {
-                    // Check if a user with email handle already exists
-                    var candidateUsername = email.substringBefore("@").replace(".", "_")
-                    val existingUser = logDao.getUserByUsername(candidateUsername)
-                    if (existingUser != null) {
-                        if (existingUser.googleEmail.isNullOrBlank() || existingUser.googleEmail.equals(email, ignoreCase = true)) {
-                            // Link to this user
-                            val updated = existingUser.copy(
-                                googleEmail = email,
-                                googleUid = finalUid,
-                                googleDisplayName = displayName ?: existingUser.username
-                            )
-                            logDao.updateUser(updated)
-                            user = updated
-                        } else {
-                            // Suffix with random numbers
-                            candidateUsername = "${candidateUsername}_${(100..999).random()}"
-                            val newUser = User(
-                                username = candidateUsername,
-                                passwordHash = "",
-                                googleEmail = email,
-                                googleUid = finalUid,
-                                googleDisplayName = displayName ?: candidateUsername
-                            )
-                            val newId = logDao.insertUser(newUser)
-                            user = newUser.copy(id = newId)
-                        }
-                    } else {
-                        val newUser = User(
-                            username = candidateUsername,
-                            passwordHash = "",
-                            googleEmail = email,
-                            googleUid = finalUid,
-                            googleDisplayName = displayName ?: candidateUsername
-                        )
-                        val newId = logDao.insertUser(newUser)
-                        user = newUser.copy(id = newId)
-                    }
-                }
-            } else {
-                // Ensure google info is fully synchronized in DB
-                if (user.googleEmail != email || user.googleUid != finalUid) {
-                    val updated = user.copy(
-                        googleEmail = email,
-                        googleUid = finalUid,
-                        googleDisplayName = displayName ?: user.googleDisplayName ?: user.username
-                    )
-                    logDao.updateUser(updated)
-                    user = updated
-                }
+            val cleanUsername = username.trim().ifBlank { "admin" }
+            if (passwordPlain.length < 4) {
+                return Pair(false, "Password must be at least 4 characters")
             }
-
-            // 3. Save into DataStore
-            context.dataStore.edit { prefs ->
-                prefs[USER_ID_KEY] = user.id
-                prefs[USERNAME_KEY] = user.username
-                prefs[IS_GOOGLE_AUTH_KEY] = true
-                prefs[GOOGLE_EMAIL_KEY] = email
-                prefs[GOOGLE_NAME_KEY] = displayName ?: user.username
-                prefs[GOOGLE_PHOTO_KEY] = photoUrl ?: ""
-                prefs[FIREBASE_UID_KEY] = finalUid
-                if (preferCloudDb) {
-                    prefs[DATABASE_MODE_KEY] = DatabaseMode.GOOGLE_CLOUD.name
-                }
-            }
-
-            Pair(true, user.username)
-        } catch (e: Exception) {
-            android.util.Log.e("UserManager", "loginWithGoogle failed", e)
-            Pair(false, e.message ?: "Google sign-in failed")
-        }
-    }
-
-    suspend fun linkGoogleAccount(
-        idToken: String?,
-        email: String,
-        displayName: String?,
-        photoUrl: String?,
-        preferCloudDb: Boolean = true
-    ): Pair<Boolean, String?> {
-        return try {
-            val currentUserId = context.dataStore.data.map { it[USER_ID_KEY] }.first()
-                ?: return Pair(false, "No active user logged in.")
-
-            // Check if this Google email is already linked to ANOTHER user
-            val existing = logDao.getUserByGoogleEmail(email)
-            if (existing != null && existing.id != currentUserId) {
-                return Pair(false, "This Google account is already linked to username: ${existing.username}")
-            }
-
-            var finalUid = ""
-            val auth = FirebaseManager.getAuth()
-            if (auth != null && !idToken.isNullOrBlank()) {
-                try {
-                    val credential = GoogleAuthProvider.getCredential(idToken, null)
-                    val authResult = auth.signInWithCredential(credential).await()
-                    finalUid = authResult.user?.uid ?: ""
-                } catch (e: Exception) {
-                    android.util.Log.w("UserManager", "Firebase signInWithCredential failed in linkGoogleAccount", e)
-                }
-            }
-
-            if (finalUid.isBlank()) {
-                finalUid = "google_" + email.replace("@", "_").replace(".", "_")
-            }
-
-            val user = logDao.getUserById(currentUserId)
-                ?: return Pair(false, "Current user not found.")
-
-            val updatedUser = user.copy(
-                googleEmail = email,
-                googleUid = finalUid,
-                googleDisplayName = displayName ?: user.username
+            val adminUser = User(
+                username = cleanUsername,
+                passwordHash = PasswordUtils.hashPassword(passwordPlain),
+                mustChangePassword = false
             )
-            logDao.updateUser(updatedUser)
-
-            context.dataStore.edit { prefs ->
-                prefs[IS_GOOGLE_AUTH_KEY] = true
-                prefs[GOOGLE_EMAIL_KEY] = email
-                prefs[GOOGLE_NAME_KEY] = displayName ?: user.username
-                prefs[GOOGLE_PHOTO_KEY] = photoUrl ?: ""
-                prefs[FIREBASE_UID_KEY] = finalUid
-                if (preferCloudDb) {
-                    prefs[DATABASE_MODE_KEY] = DatabaseMode.GOOGLE_CLOUD.name
-                }
-            }
+            logDao.insertUser(adminUser)
+            seedLocalDefaultsIfEmpty(adminUser.id)
+            saveSession(adminUser.id, adminUser.username, false)
             Pair(true, null)
         } catch (e: Exception) {
-            android.util.Log.e("UserManager", "linkGoogleAccount failed", e)
-            Pair(false, e.message ?: "Failed to link Google account")
+            Pair(false, e.localizedMessage ?: "Failed to initialize local admin")
         }
     }
 
-    suspend fun unlinkGoogleAccount(): Boolean {
-        return try {
-            val currentUserId = context.dataStore.data.map { it[USER_ID_KEY] }.first()
-            if (currentUserId != null) {
-                val user = logDao.getUserById(currentUserId)
-                if (user != null) {
-                    logDao.updateUser(
-                        user.copy(
-                            googleEmail = null,
-                            googleUid = null,
-                            googleDisplayName = null
-                        )
-                    )
-                }
+    suspend fun isAdminUser(userId: String): Boolean {
+        val sessionUsername = currentUsername.first()
+        if (sessionUsername != null && sessionUsername.equals("admin", ignoreCase = true)) {
+            return true
+        }
+        val localUser = logDao.getUserById(userId)
+        return localUser?.username?.equals("admin", ignoreCase = true) == true
+    }
+
+    suspend fun createUserAsAdmin(
+        actorUserId: String,
+        newUsername: String,
+        passwordPlain: String,
+        mustChangePassword: Boolean = true
+    ): Pair<Boolean, String?> {
+        if (!isAdminUser(actorUserId)) {
+            return Pair(false, "Only an administrator can create new user accounts.")
+        }
+
+        val mode = databaseMode.first()
+        if (mode == DatabaseMode.SUPABASE) {
+            if (!SupabaseManager.isConfigured()) {
+                return Pair(false, "Supabase is not configured.")
             }
-            try {
-                FirebaseManager.getAuth()?.signOut()
-            } catch (e: Exception) {
-                android.util.Log.w("UserManager", "Firebase signOut error", e)
+            val (_, err) = supabaseLogService.createUserByAdmin(
+                newUsername.trim(),
+                passwordPlain,
+                mustChangePassword
+            )
+            return Pair(false, err ?: "User creation is not exposed by the CMS RPC API.")
+        }
+
+        val cleanUsername = newUsername.trim()
+        if (cleanUsername.isBlank() || passwordPlain.length < 4) {
+            return Pair(false, "Username and password (min 4 characters) are required.")
+        }
+        if (logDao.getUserByUsername(cleanUsername) != null) {
+            return Pair(false, "Username \"$cleanUsername\" already exists.")
+        }
+        val newUser = User(
+            username = cleanUsername,
+            passwordHash = PasswordUtils.hashPassword(passwordPlain),
+            mustChangePassword = mustChangePassword
+        )
+        logDao.insertUser(newUser)
+        seedLocalDefaultsIfEmpty(newUser.id)
+        return Pair(true, null)
+    }
+
+    suspend fun fetchUsersForAdmin(actorUserId: String): List<User> {
+        if (!isAdminUser(actorUserId)) return emptyList()
+        return if (databaseMode.first() == DatabaseMode.SUPABASE && SupabaseManager.isConfigured()) {
+            supabaseLogService.fetchUsers()
+        } else {
+            logDao.getAllUsers().first()
+        }
+    }
+
+    suspend fun changePassword(
+        userId: String,
+        currentPassword: String,
+        newPassword: String
+    ): Pair<Boolean, String?> {
+        val mode = databaseMode.first()
+        val localUser = logDao.getUserById(userId)
+
+        if (mode == DatabaseMode.SUPABASE) {
+            if (!SupabaseManager.isConfigured()) {
+                return Pair(false, "Supabase is not configured.")
+            }
+            if (newPassword.length < 6 || newPassword.length > 128) {
+                return Pair(false, "New password must be between 6 and 128 characters.")
+            }
+            val result = supabaseLogService.changePassword(currentPassword, newPassword)
+            if (!result.success) {
+                return Pair(false, result.errorMessage ?: "Failed to update password.")
+            }
+            if (localUser != null) {
+                logDao.updateUser(
+                    localUser.copy(
+                        mustChangePassword = false
+                    )
+                )
             }
             context.dataStore.edit { prefs ->
-                prefs[IS_GOOGLE_AUTH_KEY] = false
-                prefs.remove(GOOGLE_EMAIL_KEY)
-                prefs.remove(GOOGLE_NAME_KEY)
-                prefs.remove(GOOGLE_PHOTO_KEY)
+                result.newToken?.takeIf { it.isNotBlank() }?.let { prefs[SUPABASE_TOKEN_KEY] = it }
+                prefs[MUST_CHANGE_PASSWORD_KEY] = false
+            }
+            return Pair(true, null)
+        }
+
+        if (newPassword.length < 4) {
+            return Pair(false, "New password must be at least 4 characters.")
+        }
+        if (localUser == null || !PasswordUtils.checkPassword(currentPassword, localUser.passwordHash)) {
+            return Pair(false, "Current password is incorrect.")
+        }
+        val nextHash = PasswordUtils.hashPassword(newPassword)
+        logDao.updateUser(localUser.copy(passwordHash = nextHash, mustChangePassword = false))
+        context.dataStore.edit { prefs ->
+            prefs[MUST_CHANGE_PASSWORD_KEY] = false
+        }
+        return Pair(true, null)
+    }
+
+    private suspend fun saveSession(
+        userId: String,
+        username: String,
+        mustChangePassword: Boolean,
+        supabaseToken: String? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[USER_ID_KEY] = userId
+            prefs[USERNAME_KEY] = username
+            prefs[MUST_CHANGE_PASSWORD_KEY] = mustChangePassword
+            if (!supabaseToken.isNullOrBlank()) {
+                prefs[SUPABASE_TOKEN_KEY] = supabaseToken
+            }
+            if (!prefs.contains(DATABASE_MODE_KEY)) {
                 prefs[DATABASE_MODE_KEY] = DatabaseMode.LOCAL.name
             }
-            true
-        } catch (e: Exception) {
-            android.util.Log.e("UserManager", "unlinkGoogleAccount failed", e)
-            false
         }
     }
 
     suspend fun logout() {
-        try {
-            FirebaseManager.getAuth()?.signOut()
-        } catch (e: Exception) {
-            android.util.Log.w("UserManager", "Firebase signOut error", e)
-        }
+        supabaseLogService.logout()
         context.dataStore.edit { prefs ->
             prefs.remove(USER_ID_KEY)
             prefs.remove(USERNAME_KEY)
-            prefs.remove(IS_GOOGLE_AUTH_KEY)
-            prefs.remove(GOOGLE_EMAIL_KEY)
-            prefs.remove(GOOGLE_NAME_KEY)
-            prefs.remove(GOOGLE_PHOTO_KEY)
-            prefs.remove(FIREBASE_UID_KEY)
+            prefs.remove(MUST_CHANGE_PASSWORD_KEY)
+            prefs.remove(SUPABASE_TOKEN_KEY)
         }
     }
 }

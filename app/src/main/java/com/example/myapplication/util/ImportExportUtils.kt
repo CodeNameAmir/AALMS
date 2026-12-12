@@ -31,7 +31,7 @@ object ImportExportUtils {
         try {
             context.contentResolver.openOutputStream(uri)?.use { outputStream ->
                 OutputStreamWriter(outputStream).use { writer ->
-                    writer.write("id,level,category,pinned,message,attachment,attachment_size,created_at,updated_at\n")
+                    writer.write("id,category,tags,pinned,message,attachment,attachment_size,created_at,updated_at\n")
                     val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
                         timeZone = TimeZone.getTimeZone("UTC")
                     }
@@ -39,7 +39,11 @@ object ImportExportUtils {
                         val log = l.log
                         val createdAtStr = sdf.format(Date(log.createdAt))
                         val updatedAtStr = sdf.format(Date(log.updatedAt))
-                        val csvLine = "${log.id},${log.level},\"${l.categoryName.replace("\"", "\"\"")}\",${log.pinned.toString().uppercase()},\"${log.message.replace("\"", "\"\"")}\",\"${(log.attachmentName ?: "").replace("\"", "\"\"")}\",${log.attachmentSize ?: 0},$createdAtStr,$updatedAtStr\n"
+                        val cat = (l.categoryName ?: "Uncategorized").replace("\"", "\"\"")
+                        val tagStr = l.tags.joinToString("|") { it.name }.replace("\"", "\"\"")
+                        val msg = log.message.replace("\"", "\"\"")
+                        val att = (log.attachmentName ?: "").replace("\"", "\"\"")
+                        val csvLine = "\"${log.id}\",\"$cat\",\"$tagStr\",${log.pinned.toString().uppercase()},\"$msg\",\"$att\",${log.attachmentSize ?: 0},$createdAtStr,$updatedAtStr\n"
                         writer.write(csvLine)
                     }
                 }
@@ -79,10 +83,10 @@ object ImportExportUtils {
             if (lines.size > 1) {
                 val header = lines[0].lowercase()
                 val partsHeader = parseCsvLine(header)
-                
+
                 val idxId = partsHeader.indexOf("id")
-                val idxLevel = partsHeader.indexOf("level")
                 val idxCategory = partsHeader.indexOf("category")
+                val idxTags = partsHeader.indexOf("tags")
                 val idxPinned = partsHeader.indexOf("pinned")
                 val idxMessage = partsHeader.indexOf("message")
                 val idxAttachment = partsHeader.indexOf("attachment")
@@ -94,18 +98,25 @@ object ImportExportUtils {
                     val line = lines[i]
                     if (line.isBlank()) continue
                     val parts = parseCsvLine(line)
-                    
-                    logs.add(ExternalLogEntry(
-                        id = if (idxId != -1) parts.getOrNull(idxId)?.toLongOrNull() else null,
-                        level = if (idxLevel != -1) parts.getOrNull(idxLevel) ?: "INFO" else "INFO",
-                        categoryName = if (idxCategory != -1) parts.getOrNull(idxCategory) else null,
-                        pinned = if (idxPinned != -1) parts.getOrNull(idxPinned)?.equals("TRUE", ignoreCase = true) ?: false else false,
-                        message = if (idxMessage != -1) parts.getOrNull(idxMessage) ?: "" else "",
-                        attachmentName = if (idxAttachment != -1) parts.getOrNull(idxAttachment) else null,
-                        attachmentSize = if (idxAttachmentSize != -1) parts.getOrNull(idxAttachmentSize)?.toLongOrNull() else null,
-                        createdAt = if (idxCreatedAt != -1) parts.getOrNull(idxCreatedAt) else null,
-                        updatedAt = if (idxUpdatedAt != -1) parts.getOrNull(idxUpdatedAt) else null
-                    ))
+
+                    val rawTags = if (idxTags != -1) parts.getOrNull(idxTags) ?: "" else ""
+                    val parsedTags = rawTags.split("|", ";")
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+
+                    logs.add(
+                        ExternalLogEntry(
+                            id = if (idxId != -1) parts.getOrNull(idxId)?.takeIf { it.isNotBlank() } else null,
+                            categoryName = if (idxCategory != -1) parts.getOrNull(idxCategory) else null,
+                            tags = parsedTags,
+                            pinned = if (idxPinned != -1) parts.getOrNull(idxPinned)?.equals("TRUE", ignoreCase = true) ?: false else false,
+                            message = if (idxMessage != -1) parts.getOrNull(idxMessage) ?: "" else "",
+                            attachmentName = if (idxAttachment != -1) parts.getOrNull(idxAttachment)?.takeIf { it.isNotBlank() } else null,
+                            attachmentSize = if (idxAttachmentSize != -1) parts.getOrNull(idxAttachmentSize)?.toLongOrNull() else null,
+                            createdAt = if (idxCreatedAt != -1) parts.getOrNull(idxCreatedAt) else null,
+                            updatedAt = if (idxUpdatedAt != -1) parts.getOrNull(idxUpdatedAt) else null
+                        )
+                    )
                 }
             }
             logs
@@ -141,29 +152,33 @@ object ImportExportUtils {
     }
 
     fun parseTimestamp(timestamp: String?): Long {
-        if (timestamp == null) return System.currentTimeMillis()
-        
+        if (timestamp.isNullOrBlank()) return System.currentTimeMillis()
+
         // Try as Long
         timestamp.toLongOrNull()?.let { return it }
 
+        // Handle PostgreSQL/ISO timezone offsets like +00:00 or +00
+        val utcNormalized = timestamp.trim()
+            .replace("+00:00", "Z")
+            .replace("+00", "Z")
+
         // Normalize fractional seconds if present (e.g. .0799478Z -> .079Z)
-        val normalized = if (timestamp.contains(".") && timestamp.endsWith("Z")) {
-            val dotIdx = timestamp.indexOf('.')
-            val zIdx = timestamp.lastIndexOf('Z')
-            val fraction = timestamp.substring(dotIdx + 1, zIdx)
+        val normalized = if (utcNormalized.contains(".") && utcNormalized.endsWith("Z")) {
+            val dotIdx = utcNormalized.indexOf('.')
+            val zIdx = utcNormalized.lastIndexOf('Z')
+            val fraction = utcNormalized.substring(dotIdx + 1, zIdx)
             val millisFraction = if (fraction.length > 3) fraction.take(3) else fraction.padEnd(3, '0')
-            timestamp.substring(0, dotIdx + 1) + millisFraction + "Z"
+            utcNormalized.substring(0, dotIdx + 1) + millisFraction + "Z"
         } else {
-            timestamp
+            utcNormalized
         }
-        
-        // Try ISO formats
+
         val formats = listOf(
             "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
             "yyyy-MM-dd HH:mm:ss"
         )
-        
+
         for (format in formats) {
             try {
                 val sdf = SimpleDateFormat(format, Locale.US)
@@ -171,26 +186,26 @@ object ImportExportUtils {
                     sdf.timeZone = TimeZone.getTimeZone("UTC")
                 }
                 return sdf.parse(normalized)?.time ?: continue
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // ignore
             }
         }
-        
+
         return System.currentTimeMillis()
     }
 
     internal fun LogWithCategory.toExternal(): ExternalLogEntry {
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'0000Z'", Locale.US).apply {
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
         return ExternalLogEntry(
             id = log.id,
-            userId = log.userId.toString(),
+            userId = log.userId,
             message = log.message,
-            level = log.level,
             categoryId = log.categoryId,
             categoryName = categoryName,
             categoryColor = categoryColor,
+            tags = tags.map { it.name },
             pinned = log.pinned,
             createdAt = sdf.format(Date(log.createdAt)),
             updatedAt = sdf.format(Date(log.updatedAt)),

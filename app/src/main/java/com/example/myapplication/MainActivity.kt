@@ -6,12 +6,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.navigation.NavType
@@ -32,7 +35,7 @@ import com.example.myapplication.ui.stats.StatsViewModelFactory
 import com.example.myapplication.ui.theme.MyApplicationTheme
 
 class MainActivity : ComponentActivity() {
-    
+
     private val logViewModel: LogViewModel by viewModels {
         val app = application as LogApplication
         LogViewModelFactory(app.repository, app.userManager)
@@ -74,7 +77,7 @@ fun LogManagerApp(
     val userId by authViewModel.loggedInUserId.collectAsState()
     val loading by authViewModel.loading.collectAsState()
 
-    androidx.compose.runtime.LaunchedEffect(userId) {
+    LaunchedEffect(userId) {
         if (userId == null) {
             navController.navigate("login") {
                 popUpTo(0) { inclusive = true }
@@ -90,7 +93,7 @@ fun LogManagerApp(
             composable("login") {
                 LoginScreen(
                     viewModel = authViewModel,
-                    onLoginSuccess = { 
+                    onLoginSuccess = {
                         navController.navigate("logs") {
                             popUpTo("login") { inclusive = true }
                         }
@@ -101,8 +104,8 @@ fun LogManagerApp(
                 LogListScreen(
                     viewModel = logViewModel,
                     onAddLogClick = { navController.navigate("add_log") },
-                    onLogClick = { logWithCat -> 
-                        navController.navigate("edit_log/${logWithCat.log.id}") 
+                    onLogClick = { logWithCat ->
+                        navController.navigate("edit_log/${logWithCat.log.id}")
                     },
                     onStatsClick = { navController.navigate("stats") }
                 )
@@ -115,9 +118,9 @@ fun LogManagerApp(
             }
             composable(
                 route = "edit_log/{logId}",
-                arguments = listOf(navArgument("logId") { type = NavType.LongType })
+                arguments = listOf(navArgument("logId") { type = NavType.StringType })
             ) { backStackEntry ->
-                val logId = backStackEntry.arguments?.getLong("logId")
+                val logId = backStackEntry.arguments?.getString("logId")
                 AddEditLogScreen(
                     viewModel = logViewModel,
                     logId = logId,
@@ -136,7 +139,7 @@ fun LogManagerApp(
             Dialog(onDismissRequest = {}) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(16.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
                 ) {
                     Column(
@@ -146,9 +149,9 @@ fun LogManagerApp(
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            "Syncing Data...",
+                            "Authenticating...",
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }

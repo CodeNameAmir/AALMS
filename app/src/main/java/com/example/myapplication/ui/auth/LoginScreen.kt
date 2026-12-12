@@ -1,40 +1,30 @@
 package com.example.myapplication.ui.auth
 
-import android.app.Activity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.myapplication.data.model.DatabaseMode
-import com.example.myapplication.ui.theme.*
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
-import com.google.android.gms.common.api.ApiException
+import com.example.myapplication.data.supabase.SupabaseManager
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,63 +32,38 @@ fun LoginScreen(
     viewModel: AuthViewModel,
     onLoginSuccess: () -> Unit
 ) {
-    val context = LocalContext.current
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var isRegister by remember { mutableStateOf(false) }
+    var setupLocalAdminMode by remember { mutableStateOf(false) }
     var passwordVisible by remember { mutableStateOf(false) }
-    var showGoogleDialog by remember { mutableStateOf(false) }
-    var googleEmailInput by remember { mutableStateOf("amir.mohammad.salimi.helli@gmail.com") }
-    var googleNameInput by remember { mutableStateOf("Amir Mohammad") }
-    var googleUsernameInput by remember { mutableStateOf("") }
 
     val currentDbMode by viewModel.databaseMode.collectAsState()
+    val hasLocalUsers by viewModel.hasLocalUsers.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val error by viewModel.error.collectAsState()
+    val supabaseConfigured = remember { SupabaseManager.isConfigured() }
 
-    val gso = remember {
-        GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-            .requestEmail()
-            .requestProfile()
-            .build()
+    LaunchedEffect(Unit) {
+        viewModel.refreshLocalUsersState()
     }
-    val googleSignInClient = remember { GoogleSignIn.getClient(context, gso) }
 
-    val googleSignInLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            try {
-                val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
-                val account = task.getResult(ApiException::class.java)
-                if (account != null && !account.email.isNullOrBlank()) {
-                    viewModel.loginWithGoogle(
-                        idToken = account.idToken,
-                        email = account.email!!,
-                        displayName = account.displayName,
-                        photoUrl = account.photoUrl?.toString(),
-                        preferCloudDb = (currentDbMode == DatabaseMode.GOOGLE_CLOUD),
-                        customUsername = null,
-                        onSuccess = onLoginSuccess
-                    )
-                    return@rememberLauncherForActivityResult
-                }
-            } catch (e: Exception) {
-                // Fallback to dialog helper
-            }
+    LaunchedEffect(currentDbMode, hasLocalUsers) {
+        if (currentDbMode != DatabaseMode.LOCAL || hasLocalUsers) {
+            setupLocalAdminMode = false
         }
-        showGoogleDialog = true
     }
+
+    val isBootstrapVisible = currentDbMode == DatabaseMode.LOCAL && !hasLocalUsers && setupLocalAdminMode
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        // App Logo / Icon Header
         Surface(
             modifier = Modifier.size(68.dp),
             shape = RoundedCornerShape(20.dp),
@@ -108,7 +73,7 @@ fun LoginScreen(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Default.Storage,
-                    contentDescription = null,
+                    contentDescription = "Log Manager Logo",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(36.dp)
                 )
@@ -118,20 +83,23 @@ fun LoginScreen(
         Spacer(modifier = Modifier.height(18.dp))
 
         Text(
-            text = if (isRegister) "Create Account" else "Log Server Pro",
+            text = if (isBootstrapVisible) "Initialize Local Admin" else "Log Manager",
             color = MaterialTheme.colorScheme.onBackground,
             fontSize = 26.sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = (-0.5).sp
         )
         Text(
-            text = "High-performance logging & cross-device inspection",
+            text = if (isBootstrapVisible)
+                "Create the first local administrator account"
+            else
+                "Sign in to access logs, tags, and analytics",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 13.sp,
             modifier = Modifier.padding(top = 4.dp, bottom = 22.dp)
         )
 
-        // Database Mode Choice - Elegant Segmented Card
+        // Storage Engine Selector
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -156,7 +124,7 @@ fun LoginScreen(
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
                     ) {
                         Text(
-                            text = if (currentDbMode == DatabaseMode.GOOGLE_CLOUD) "Cloud Active" else "Offline Ready",
+                            text = if (currentDbMode == DatabaseMode.SUPABASE) "Supabase Active" else "Offline Ready",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
@@ -171,11 +139,12 @@ fun LoginScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Local DB button
                     val isLocal = currentDbMode == DatabaseMode.LOCAL
                     Surface(
                         onClick = { viewModel.setDatabaseMode(DatabaseMode.LOCAL) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("mode_local_button"),
                         shape = RoundedCornerShape(12.dp),
                         color = if (isLocal) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(
@@ -190,7 +159,7 @@ fun LoginScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.PhoneAndroid,
-                                contentDescription = null,
+                                contentDescription = "Local SQLite",
                                 modifier = Modifier.size(18.dp),
                                 tint = if (isLocal) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -207,11 +176,12 @@ fun LoginScreen(
                         }
                     }
 
-                    // Google Cloud button
-                    val isCloud = currentDbMode == DatabaseMode.GOOGLE_CLOUD
+                    val isCloud = currentDbMode == DatabaseMode.SUPABASE
                     Surface(
-                        onClick = { viewModel.setDatabaseMode(DatabaseMode.GOOGLE_CLOUD) },
-                        modifier = Modifier.weight(1f),
+                        onClick = { viewModel.setDatabaseMode(DatabaseMode.SUPABASE) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("mode_supabase_button"),
                         shape = RoundedCornerShape(12.dp),
                         color = if (isCloud) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(
@@ -226,103 +196,55 @@ fun LoginScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.CloudDone,
-                                contentDescription = null,
+                                contentDescription = "Supabase Cloud",
                                 modifier = Modifier.size(18.dp),
                                 tint = if (isCloud) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Text(
-                                    text = "Firestore",
+                                    text = "Supabase",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isCloud) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Text("Cloud Sync", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
+                                Text("PostgreSQL", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
                             }
                         }
+                    }
+                }
+
+                if (currentDbMode == DatabaseMode.SUPABASE && !supabaseConfigured) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Set SUPABASE_KEY in the AI Studio Secrets panel to connect to your Supabase project.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
-
-        // Google Sign-In Button
-        Button(
-            onClick = {
-                try {
-                    googleSignInLauncher.launch(googleSignInClient.signInIntent)
-                } catch (e: Exception) {
-                    showGoogleDialog = true
-                }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp),
-            enabled = !loading
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF4285F4)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "G",
-                        color = Color.White,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 13.sp
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "Continue with Google",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Divider
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
-            Text(
-                text = "OR SIGN IN WITH USERNAME",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.5.sp,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
-            HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
         OutlinedTextField(
-            value = username,
-            onValueChange = { username = it },
+            value = if (isBootstrapVisible && username.isBlank()) "admin" else username,
+            onValueChange = {
+                username = it
+                viewModel.clearError()
+            },
             label = { Text("Username") },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("username_input"),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -342,9 +264,14 @@ fun LoginScreen(
 
         OutlinedTextField(
             value = password,
-            onValueChange = { password = it },
+            onValueChange = {
+                password = it
+                viewModel.clearError()
+            },
             label = { Text("Password") },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("password_input"),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -352,7 +279,7 @@ fun LoginScreen(
                 IconButton(onClick = { passwordVisible = !passwordVisible }) {
                     Icon(
                         if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        contentDescription = null,
+                        contentDescription = if (passwordVisible) "Hide password" else "Show password",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -392,146 +319,95 @@ fun LoginScreen(
 
         Button(
             onClick = {
-                if (isRegister) {
-                    viewModel.register(username, password, onLoginSuccess)
+                if (isBootstrapVisible) {
+                    val adminName = username.trim().ifBlank { "admin" }
+                    viewModel.bootstrapLocalAdmin(adminName, password, onLoginSuccess)
                 } else {
                     viewModel.login(username, password, onLoginSuccess)
                 }
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .height(48.dp)
+                .testTag("auth_submit_button"),
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
             ),
-            enabled = username.isNotBlank() && password.length >= 4 && !loading
+            enabled = (isBootstrapVisible || username.isNotBlank()) && password.length >= 4 && !loading
         ) {
             if (loading) {
                 CircularProgressIndicator(modifier = Modifier.size(22.dp), color = MaterialTheme.colorScheme.onPrimary)
             } else {
                 Text(
-                    if (isRegister) "Create Account" else "Sign In",
+                    if (isBootstrapVisible) "Create Local Admin" else "Sign In",
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                 )
             }
         }
 
-        TextButton(
-            onClick = { isRegister = !isRegister },
-            modifier = Modifier.padding(top = 12.dp)
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Public registration closed notice
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("registration_closed_notice")
         ) {
-            Text(
-                if (isRegister) "Already have an account? Sign in" else "Don't have an account? Register",
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Medium
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = "Registration closed",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Public registration is closed. Only an administrator can create new accounts.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 16.sp
+                )
+            }
+        }
+
+        if (currentDbMode == DatabaseMode.LOCAL && !hasLocalUsers) {
+            TextButton(
+                onClick = {
+                    setupLocalAdminMode = !setupLocalAdminMode
+                    if (setupLocalAdminMode && username.isBlank()) {
+                        username = "admin"
+                    }
+                    viewModel.clearError()
+                },
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .testTag("bootstrap_local_admin_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AdminPanelSettings,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    if (setupLocalAdminMode) "Back to Sign In" else "First-time offline setup: Initialize Local Admin",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(24.dp))
     }
-
-    // Google Sign-In Prompt / Fast Sign-In Dialog
-    if (showGoogleDialog) {
-        AlertDialog(
-            onDismissRequest = { showGoogleDialog = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Cloud, contentDescription = null, tint = Color(0xFF4285F4))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Sign in with Google", color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "Sign in directly with Google — no password required! If this Google account is already linked to a username, you will be signed into it automatically.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp
-                    )
-                    OutlinedTextField(
-                        value = googleEmailInput,
-                        onValueChange = { googleEmailInput = it },
-                        label = { Text("Google Account Email") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                            focusedBorderColor = Color(0xFF4285F4),
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            focusedLabelColor = Color(0xFF4285F4)
-                        )
-                    )
-                    OutlinedTextField(
-                        value = googleUsernameInput,
-                        onValueChange = { googleUsernameInput = it },
-                        label = { Text("Link to Username (Optional)") },
-                        placeholder = { Text("e.g. amir (or leave empty)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                            focusedBorderColor = Color(0xFF4285F4),
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            focusedLabelColor = Color(0xFF4285F4)
-                        )
-                    )
-                    OutlinedTextField(
-                        value = googleNameInput,
-                        onValueChange = { googleNameInput = it },
-                        label = { Text("Display Name (Optional)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                            focusedBorderColor = Color(0xFF4285F4),
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            focusedLabelColor = Color(0xFF4285F4)
-                        )
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showGoogleDialog = false
-                        viewModel.loginWithGoogle(
-                            idToken = null,
-                            email = googleEmailInput.trim(),
-                            displayName = googleNameInput.trim().ifEmpty { null },
-                            photoUrl = null,
-                            preferCloudDb = true,
-                            customUsername = googleUsernameInput.trim().ifEmpty { null },
-                            onSuccess = onLoginSuccess
-                        )
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4285F4), contentColor = Color.White),
-                    enabled = googleEmailInput.contains("@")
-                ) {
-                    Text("Sign In (No Password)", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showGoogleDialog = false }) {
-                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        )
-    }
 }
-

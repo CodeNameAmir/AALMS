@@ -3,6 +3,8 @@ package com.example.myapplication.data
 import androidx.room.*
 import com.example.myapplication.data.model.Category
 import com.example.myapplication.data.model.LogEntry
+import com.example.myapplication.data.model.LogTag
+import com.example.myapplication.data.model.Tag
 import com.example.myapplication.data.model.User
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
@@ -10,29 +12,29 @@ import kotlinx.serialization.Serializable
 @Dao
 interface LogDao {
     // --- Users ---
-    @Query("SELECT * FROM users WHERE username = :username")
+    @Query("SELECT * FROM users WHERE username = :username LIMIT 1")
     suspend fun getUserByUsername(username: String): User?
 
-    @Query("SELECT * FROM users WHERE id = :id")
-    suspend fun getUserById(id: Long): User?
+    @Query("SELECT * FROM users WHERE id = :id LIMIT 1")
+    suspend fun getUserById(id: String): User?
 
-    @Query("SELECT * FROM users WHERE (googleEmail IS NOT NULL AND LOWER(googleEmail) = LOWER(:email)) OR (googleUid IS NOT NULL AND googleUid = :uid) LIMIT 1")
-    suspend fun getUserByGoogleAccount(email: String, uid: String): User?
+    @Query("SELECT COUNT(*) FROM users")
+    suspend fun getUserCount(): Int
 
-    @Query("SELECT * FROM users WHERE googleEmail IS NOT NULL AND LOWER(googleEmail) = LOWER(:email) LIMIT 1")
-    suspend fun getUserByGoogleEmail(email: String): User?
+    @Query("SELECT * FROM users ORDER BY username ASC")
+    fun getAllUsers(): Flow<List<User>>
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertUser(user: User): Long
 
     @Update
-    suspend fun updateUser(user: User): Unit
+    suspend fun updateUser(user: User)
 
     // --- Categories ---
-    @Query("SELECT * FROM categories WHERE userId = :userId OR userId = 0 ORDER BY name ASC")
-    fun getAllCategories(userId: Long): Flow<List<Category>>
+    @Query("SELECT * FROM categories WHERE user_id = :userId ORDER BY name ASC")
+    fun getAllCategories(userId: String): Flow<List<Category>>
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategory(category: Category): Long
 
     @Update
@@ -41,39 +43,90 @@ interface LogDao {
     @Delete
     suspend fun deleteCategory(category: Category)
 
-    @Query("SELECT * FROM categories WHERE id = :id")
-    suspend fun getCategoryById(id: Long): Category?
+    @Query("SELECT * FROM categories WHERE id = :id LIMIT 1")
+    suspend fun getCategoryById(id: String): Category?
 
-    @Query("SELECT COUNT(*) FROM categories")
-    suspend fun getCategoryCount(): Int
+    @Query("SELECT COUNT(*) FROM categories WHERE user_id = :userId")
+    suspend fun getCategoryCount(userId: String): Int
+
+    // --- Tags ---
+    @Query("SELECT * FROM tags WHERE user_id = :userId ORDER BY name ASC")
+    fun getAllTags(userId: String): Flow<List<Tag>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTag(tag: Tag): Long
+
+    @Update
+    suspend fun updateTag(tag: Tag)
+
+    @Delete
+    suspend fun deleteTag(tag: Tag)
+
+    @Query("SELECT * FROM tags WHERE id = :id LIMIT 1")
+    suspend fun getTagById(id: String): Tag?
+
+    @Query("SELECT * FROM tags WHERE user_id = :userId AND LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun getTagByName(userId: String, name: String): Tag?
+
+    // --- Log Tags ---
+    @Query("SELECT * FROM log_tags WHERE user_id = :userId")
+    suspend fun getAllLogTagsForUser(userId: String): List<LogTag>
+
+    @Query("SELECT * FROM log_tags WHERE log_id = :logId")
+    suspend fun getLogTagsForLog(logId: String): List<LogTag>
+
+    @Query("""
+        SELECT tags.* FROM tags
+        INNER JOIN log_tags ON tags.id = log_tags.tag_id
+        WHERE log_tags.log_id = :logId
+        ORDER BY tags.name ASC
+    """)
+    suspend fun getTagsForLog(logId: String): List<Tag>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLogTag(logTag: LogTag)
+
+    @Query("DELETE FROM log_tags WHERE log_id = :logId")
+    suspend fun deleteLogTagsForLog(logId: String)
+
+    @Transaction
+    suspend fun replaceTagsForLog(logId: String, tagIds: List<String>, userId: String) {
+        deleteLogTagsForLog(logId)
+        tagIds.distinct().forEach { tagId ->
+            insertLogTag(LogTag(logId = logId, tagId = tagId, userId = userId))
+        }
+    }
 
     // --- Logs ---
+    @Transaction
     @Query("""
-        SELECT logs.*, categories.name as categoryName, categories.color as categoryColor 
-        FROM logs 
-        JOIN categories ON logs.categoryId = categories.id 
-        WHERE logs.userId = :userId
-        AND (:search = '' OR message LIKE '%' || :search || '%')
-        AND (:level = '' OR level = :level)
-        AND (:categoryId = 0 OR categoryId = :categoryId)
-        AND (:startDate = 0 OR logs.createdAt >= :startDate)
-        AND (:endDate = 0 OR logs.createdAt <= :endDate)
-        AND (:pinned = 0 OR pinned = 1)
-        AND (:hasFile = 0 OR attachmentPath IS NOT NULL)
-        ORDER BY pinned DESC, logs.id DESC
+        SELECT logs.*, categories.name as categoryName, categories.color as categoryColor
+        FROM logs
+        LEFT JOIN categories ON logs.category_id = categories.id
+        WHERE logs.user_id = :userId
+        AND (:search = '' OR logs.message LIKE '%' || :search || '%')
+        AND (:tagId = '' OR EXISTS (
+            SELECT 1 FROM log_tags WHERE log_tags.log_id = logs.id AND log_tags.tag_id = :tagId
+        ))
+        AND (:categoryId = '' OR logs.category_id = :categoryId)
+        AND (:startDate = 0 OR logs.created_at >= :startDate)
+        AND (:endDate = 0 OR logs.created_at <= :endDate)
+        AND (:pinned = 0 OR logs.pinned = 1)
+        AND (:hasFile = 0 OR logs.attachment_path IS NOT NULL)
+        ORDER BY logs.pinned DESC, logs.created_at DESC
     """)
     fun getFilteredLogs(
-        userId: Long, 
-        search: String, 
-        level: String, 
-        categoryId: Long,
+        userId: String,
+        search: String,
+        tagId: String,
+        categoryId: String,
         pinned: Boolean = false,
         hasFile: Boolean = false,
         startDate: Long = 0,
         endDate: Long = 0
     ): Flow<List<LogWithCategory>>
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLog(log: LogEntry): Long
 
     @Update
@@ -82,55 +135,79 @@ interface LogDao {
     @Delete
     suspend fun deleteLog(log: LogEntry)
 
-    @Query("UPDATE logs SET pinned = NOT pinned WHERE id = :id")
-    suspend fun togglePin(id: Long)
+    @Query("UPDATE logs SET pinned = NOT pinned, updated_at = :updatedAt WHERE id = :id")
+    suspend fun togglePin(id: String, updatedAt: Long = System.currentTimeMillis())
 
-    @Query("SELECT * FROM logs WHERE id = :id")
-    suspend fun getLogById(id: Long): LogEntry?
+    @Query("SELECT * FROM logs WHERE id = :id LIMIT 1")
+    suspend fun getLogById(id: String): LogEntry?
 
     // --- Stats ---
-    @Query("SELECT COUNT(*) FROM logs WHERE userId = :userId")
-    fun getLogCount(userId: Long): Flow<Int>
-
-    @Query("SELECT level, COUNT(*) as count FROM logs WHERE userId = :userId GROUP BY level")
-    fun getLogCountsByLevel(userId: Long): Flow<List<LevelCount>>
+    @Query("SELECT COUNT(*) FROM logs WHERE user_id = :userId")
+    fun getLogCount(userId: String): Flow<Int>
 
     @Query("""
-        SELECT categoryId, categories.name as categoryName, categories.color as categoryColor, COUNT(*) as count 
-        FROM logs 
-        JOIN categories ON logs.categoryId = categories.id 
-        WHERE logs.userId = :userId
-        GROUP BY categoryId
+        SELECT tags.id as tagId, tags.name as tagName, tags.color as tagColor, COUNT(log_tags.log_id) as count
+        FROM log_tags
+        INNER JOIN tags ON log_tags.tag_id = tags.id
+        INNER JOIN logs ON log_tags.log_id = logs.id
+        WHERE logs.user_id = :userId
+        GROUP BY tags.id
+        ORDER BY count DESC
     """)
-    fun getLogCountsByCategory(userId: Long): Flow<List<CategoryCount>>
+    fun getLogCountsByTag(userId: String): Flow<List<TagCount>>
 
     @Query("""
-        SELECT date(createdAt / 1000, 'unixepoch') as day, COUNT(*) as count 
-        FROM logs 
-        WHERE userId = :userId
-        GROUP BY day 
-        ORDER BY day DESC 
+        SELECT COALESCE(logs.category_id, '') as categoryId,
+               COALESCE(categories.name, 'Uncategorized') as categoryName,
+               COALESCE(categories.color, '#64748b') as categoryColor,
+               COUNT(*) as count
+        FROM logs
+        LEFT JOIN categories ON logs.category_id = categories.id
+        WHERE logs.user_id = :userId
+        GROUP BY logs.category_id
+        ORDER BY count DESC
+    """)
+    fun getLogCountsByCategory(userId: String): Flow<List<CategoryCount>>
+
+    @Query("""
+        SELECT date(created_at / 1000, 'unixepoch') as day, COUNT(*) as count
+        FROM logs
+        WHERE user_id = :userId
+        GROUP BY day
+        ORDER BY day DESC
         LIMIT 30
     """)
-    fun getLogCountsByDay(userId: Long): Flow<List<DayCount>>
+    fun getLogCountsByDay(userId: String): Flow<List<DayCount>>
 }
 
 @Serializable
 data class LogWithCategory(
     @Embedded val log: LogEntry,
-    val categoryName: String,
-    val categoryColor: String
+    val categoryName: String?,
+    val categoryColor: String?,
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "id",
+        associateBy = Junction(
+            value = LogTag::class,
+            parentColumn = "log_id",
+            entityColumn = "tag_id"
+        )
+    )
+    val tags: List<Tag> = emptyList()
 )
 
 @Serializable
-data class LevelCount(
-    val level: String,
+data class TagCount(
+    val tagId: String,
+    val tagName: String,
+    val tagColor: String,
     val count: Int
 )
 
 @Serializable
 data class CategoryCount(
-    val categoryId: Long,
+    val categoryId: String,
     val categoryName: String,
     val categoryColor: String,
     val count: Int

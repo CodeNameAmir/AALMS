@@ -3,6 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.secrets)
 }
 
 android {
@@ -46,12 +47,18 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         jniLibs {
             useLegacyPackaging = true
         }
     }
+}
+
+secrets {
+    propertiesFileName = ".env"
+    defaultPropertiesFileName = ".env.example"
 }
 
 dependencies {
@@ -88,14 +95,16 @@ dependencies {
     // DataStore
     implementation(libs.androidx.datastore.preferences)
 
-    // Firebase & Google Auth
-    implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.auth)
-    implementation(libs.firebase.firestore)
-    implementation(libs.play.services.auth)
-    implementation(libs.androidx.credentials)
-    implementation(libs.androidx.credentials.play.services)
-    implementation(libs.googleid)
+    // Supabase & Ktor Client
+    implementation(platform(libs.supabase.bom))
+    implementation(libs.supabase.postgrest)
+    implementation(libs.ktor.client.cio)
+    constraints {
+        implementation("androidx.browser:browser") {
+            version { strictly("1.8.0") }
+            because("androidx.browser:1.9.0 requires compileSdk 36 while project targets compileSdk 35")
+        }
+    }
 
     // BCrypt
     implementation(libs.jbcrypt)

@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.myapplication.data.DatabaseManager
-import com.example.myapplication.data.GoogleUserData
 import com.example.myapplication.data.UserManager
 import com.example.myapplication.data.model.DatabaseMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,9 +17,14 @@ class AuthViewModel(
     private val databaseManager: DatabaseManager
 ) : ViewModel() {
 
-    val loggedInUserId = userManager.loggedInUserId.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-    val databaseMode = userManager.databaseMode.stateIn(viewModelScope, SharingStarted.Eagerly, DatabaseMode.LOCAL)
-    val googleUser: StateFlow<GoogleUserData?> = userManager.googleUser.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val loggedInUserId: StateFlow<String?> =
+        userManager.loggedInUserId.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val databaseMode: StateFlow<DatabaseMode> =
+        userManager.databaseMode.stateIn(viewModelScope, SharingStarted.Eagerly, DatabaseMode.LOCAL)
+
+    private val _hasLocalUsers = MutableStateFlow(true)
+    val hasLocalUsers: StateFlow<Boolean> = _hasLocalUsers
 
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
@@ -28,9 +32,27 @@ class AuthViewModel(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
 
+    init {
+        refreshLocalUsersState()
+        viewModelScope.launch {
+            userManager.validateSessionOnStartup()
+        }
+    }
+
+    fun refreshLocalUsersState() {
+        viewModelScope.launch {
+            _hasLocalUsers.value = userManager.hasAnyLocalUsers()
+        }
+    }
+
     fun setDatabaseMode(mode: DatabaseMode) {
         viewModelScope.launch {
             userManager.setDatabaseMode(mode)
+            _error.value = if (mode == DatabaseMode.SUPABASE && !userManager.isInternetAvailable()) {
+                "No internet connection. Cannot reach Supabase server."
+            } else {
+                null
+            }
         }
     }
 
@@ -38,66 +60,37 @@ class AuthViewModel(
         _error.value = null
     }
 
-    fun login(username: String, passwordHash: String, onSuccess: () -> Unit) {
+    fun login(username: String, passwordPlain: String, onSuccess: () -> Unit) {
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
             try {
-                val success = userManager.login(username, passwordHash)
-                if (success) onSuccess()
-                else _error.value = "Invalid username or password"
-            } catch (e: Exception) {
-                _error.value = "Error: ${e.localizedMessage ?: "Unknown error"}"
-            } finally {
-                _loading.value = false
-            }
-        }
-    }
-
-    fun register(username: String, passwordHash: String, onSuccess: () -> Unit) {
-        viewModelScope.launch {
-            _loading.value = true
-            _error.value = null
-            try {
-                val success = userManager.register(username, passwordHash)
-                if (success) onSuccess()
-                else _error.value = "Username already exists"
-            } catch (e: Exception) {
-                _error.value = "Error: ${e.localizedMessage ?: "Unknown error"}"
-            } finally {
-                _loading.value = false
-            }
-        }
-    }
-
-    fun loginWithGoogle(
-        idToken: String?,
-        email: String,
-        displayName: String?,
-        photoUrl: String?,
-        preferCloudDb: Boolean = true,
-        customUsername: String? = null,
-        onSuccess: () -> Unit
-    ) {
-        viewModelScope.launch {
-            _loading.value = true
-            _error.value = null
-            try {
-                val (success, message) = userManager.loginWithGoogle(
-                    idToken = idToken,
-                    email = email,
-                    displayName = displayName,
-                    photoUrl = photoUrl,
-                    preferCloudDb = preferCloudDb,
-                    customUsername = customUsername
-                )
-                if (success) {
-                    onSuccess()
-                } else {
-                    _error.value = message ?: "Could not sign in with Google account. Please try again."
+                if (databaseMode.value == DatabaseMode.SUPABASE && !userManager.isInternetAvailable()) {
+                    _error.value = "No internet connection. Cannot reach Supabase server."
+                    return@launch
                 }
+                val (success, msg) = userManager.login(username.trim(), passwordPlain)
+                if (success) onSuccess()
+                else _error.value = msg ?: "Invalid username or password"
             } catch (e: Exception) {
-                _error.value = "Google Sign-In failed: ${e.localizedMessage ?: "Unknown error"}"
+                _error.value = "Error: ${e.localizedMessage ?: "Unknown error"}"
+            } finally {
+                _loading.value = false
+            }
+        }
+    }
+
+    fun bootstrapLocalAdmin(username: String, passwordPlain: String, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _loading.value = true
+            _error.value = null
+            try {
+                val (success, msg) = userManager.bootstrapLocalAdmin(passwordPlain, username)
+                _hasLocalUsers.value = userManager.hasAnyLocalUsers()
+                if (success) onSuccess()
+                else _error.value = msg ?: "Public registration is closed."
+            } catch (e: Exception) {
+                _error.value = "Error: ${e.localizedMessage ?: "Unknown error"}"
             } finally {
                 _loading.value = false
             }
@@ -117,4 +110,3 @@ class AuthViewModelFactory(
         throw IllegalArgumentException("Unknown ViewModel class")
     }
 }
-

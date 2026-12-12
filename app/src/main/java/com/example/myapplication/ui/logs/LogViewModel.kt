@@ -10,7 +10,10 @@ import com.example.myapplication.data.LogRepository
 import com.example.myapplication.data.LogWithCategory
 import com.example.myapplication.data.UserManager
 import com.example.myapplication.data.model.Category
+import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.model.LogEntry
+import com.example.myapplication.data.model.Tag
+import com.example.myapplication.data.supabase.SupabaseConnectionStatus
 import com.example.myapplication.util.ImportExportUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,16 +28,16 @@ class LogViewModel(
 ) : ViewModel() {
 
     private val _userId = userManager.loggedInUserId.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-    val userId: StateFlow<Long?> = _userId
+    val userId: StateFlow<String?> = _userId
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
 
-    private val _selectedLevel = MutableStateFlow("")
-    val selectedLevel: StateFlow<String> = _selectedLevel
+    private val _selectedTagId = MutableStateFlow("")
+    val selectedTagId: StateFlow<String> = _selectedTagId
 
-    private val _selectedCategoryId = MutableStateFlow(0L)
-    val selectedCategoryId: StateFlow<Long> = _selectedCategoryId
+    private val _selectedCategoryId = MutableStateFlow("")
+    val selectedCategoryId: StateFlow<String> = _selectedCategoryId
 
     private val _filterPinned = MutableStateFlow(false)
     val filterPinned: StateFlow<Boolean> = _filterPinned
@@ -43,37 +46,41 @@ class LogViewModel(
     val filterHasFile: StateFlow<Boolean> = _filterHasFile
 
     val allCategories: StateFlow<List<Category>> = _userId.flatMapLatest { id ->
-        if (id != null) repository.getAllCategories(id) else flowOf(emptyList())
+        if (!id.isNullOrBlank()) repository.getAllCategories(id) else flowOf(emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allTags: StateFlow<List<Tag>> = _userId.flatMapLatest { id ->
+        if (!id.isNullOrBlank()) repository.getAllTags(id) else flowOf(emptyList())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val filteredLogs: StateFlow<List<LogWithCategory>> = combine(
-        _userId, _searchQuery, _selectedLevel, _selectedCategoryId, _filterPinned, _filterHasFile
+        _userId, _searchQuery, _selectedTagId, _selectedCategoryId, _filterPinned, _filterHasFile
     ) { args: Array<Any?> ->
-        val id = args[0] as? Long
+        val id = args[0] as? String
         val query = args[1] as String
-        val level = args[2] as String
-        val categoryId = args[3] as Long
+        val tagId = args[2] as String
+        val categoryId = args[3] as String
         val pinned = args[4] as Boolean
         val hasFile = args[5] as Boolean
 
-        if (id == null) null else FilterData(id, query, level, categoryId, pinned, hasFile)
+        if (id.isNullOrBlank()) null else FilterData(id, query, tagId, categoryId, pinned, hasFile)
     }.flatMapLatest { data ->
         if (data == null) flowOf(emptyList())
         else repository.getFilteredLogs(
-            data.userId, 
-            data.query, 
-            data.level, 
-            data.categoryId,
-            data.pinned,
-            data.hasFile
+            userId = data.userId,
+            search = data.query,
+            tagId = data.tagId,
+            categoryId = data.categoryId,
+            pinned = data.pinned,
+            hasFile = data.hasFile
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private data class FilterData(
-        val userId: Long,
+        val userId: String,
         val query: String,
-        val level: String,
-        val categoryId: Long,
+        val tagId: String,
+        val categoryId: String,
         val pinned: Boolean,
         val hasFile: Boolean
     )
@@ -82,11 +89,11 @@ class LogViewModel(
         _searchQuery.value = query
     }
 
-    fun onLevelSelected(level: String) {
-        _selectedLevel.value = level
+    fun onTagSelected(tagId: String) {
+        _selectedTagId.value = tagId
     }
 
-    fun onCategorySelected(categoryId: Long) {
+    fun onCategorySelected(categoryId: String) {
         _selectedCategoryId.value = categoryId
     }
 
@@ -98,49 +105,150 @@ class LogViewModel(
         _filterHasFile.value = hasFile
     }
 
-    val databaseMode: StateFlow<com.example.myapplication.data.model.DatabaseMode> = userManager.databaseMode.stateIn(
-        viewModelScope, SharingStarted.Eagerly, com.example.myapplication.data.model.DatabaseMode.LOCAL
+    val databaseMode: StateFlow<DatabaseMode> = userManager.databaseMode.stateIn(
+        viewModelScope, SharingStarted.Eagerly, DatabaseMode.LOCAL
     )
-    val googleUser = userManager.googleUser.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val supabaseConnectionStatus: StateFlow<SupabaseConnectionStatus> = repository.supabaseConnectionStatus
+
+    val supabaseError: StateFlow<String?> = combine(
+        databaseMode,
+        repository.supabaseError
+    ) { mode, err ->
+        if (mode == DatabaseMode.SUPABASE) err else null
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _isSwitchingDatabase = MutableStateFlow(false)
+    val isSwitchingDatabase: StateFlow<Boolean> = _isSwitchingDatabase.asStateFlow()
+
+    private val _databaseSwitchError = MutableStateFlow<String?>(null)
+    val databaseSwitchError: StateFlow<String?> = _databaseSwitchError.asStateFlow()
+
     val currentUsername: StateFlow<String?> = userManager.currentUsername.stateIn(
         viewModelScope, SharingStarted.Eagerly, null
     )
 
-    fun switchDatabaseMode(mode: com.example.myapplication.data.model.DatabaseMode) {
+    val mustChangePassword: StateFlow<Boolean> = userManager.mustChangePassword.stateIn(
+        viewModelScope, SharingStarted.Eagerly, false
+    )
+
+    val isAdmin: StateFlow<Boolean> = currentUsername
+        .map { it?.equals("admin", ignoreCase = true) == true }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val _adminUsers = MutableStateFlow<List<com.example.myapplication.data.model.User>>(emptyList())
+    val adminUsers: StateFlow<List<com.example.myapplication.data.model.User>> = _adminUsers
+
+    fun loadAdminUsers() {
         viewModelScope.launch {
-            repository.switchDatabaseMode(mode)
+            val uid = _userId.value ?: return@launch
+            _adminUsers.value = userManager.fetchUsersForAdmin(uid)
         }
     }
 
-    fun linkGoogleAccount(
-        idToken: String?,
-        email: String,
-        displayName: String?,
-        photoUrl: String?,
-        preferCloudDb: Boolean = true,
-        onComplete: (Boolean, String?) -> Unit = { _, _ -> }
+    fun createUserAsAdmin(
+        username: String,
+        passwordPlain: String,
+        mustChangePassword: Boolean,
+        onResult: (Boolean, String?) -> Unit
     ) {
         viewModelScope.launch {
-            val (success, error) = userManager.linkGoogleAccount(idToken, email, displayName, photoUrl, preferCloudDb)
+            val uid = _userId.value ?: return@launch
+            val (ok, err) = userManager.createUserAsAdmin(uid, username, passwordPlain, mustChangePassword)
+            if (ok) {
+                _adminUsers.value = userManager.fetchUsersForAdmin(uid)
+            }
             withContext(Dispatchers.Main) {
-                onComplete(success, error)
+                onResult(ok, err)
             }
         }
     }
 
-    fun unlinkGoogleAccount() {
+    fun changePassword(
+        currentPassword: String,
+        newPassword: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
         viewModelScope.launch {
-            userManager.unlinkGoogleAccount()
+            val uid = _userId.value ?: return@launch
+            val (ok, err) = userManager.changePassword(uid, currentPassword, newPassword)
+            withContext(Dispatchers.Main) {
+                onResult(ok, err)
+            }
         }
     }
 
-    fun syncLocalToCloud(context: Context) {
+    fun clearDatabaseSwitchError() {
+        _databaseSwitchError.value = null
+    }
+
+    fun checkSupabaseConnection() {
+        viewModelScope.launch {
+            repository.testSupabaseConnection()
+        }
+    }
+
+    fun retrySupabaseLoad() {
+        viewModelScope.launch {
+            val status = repository.testSupabaseConnection()
+            if (status is SupabaseConnectionStatus.Connected) {
+                repository.refreshSupabaseWorkspace()
+            }
+        }
+    }
+
+    fun switchDatabaseMode(
+        mode: DatabaseMode,
+        onResult: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            if (mode == DatabaseMode.LOCAL) {
+                _databaseSwitchError.value = null
+                repository.switchDatabaseMode(DatabaseMode.LOCAL)
+                withContext(Dispatchers.Main) { onResult(true, null) }
+                return@launch
+            }
+
+            _isSwitchingDatabase.value = true
+            _databaseSwitchError.value = null
+            try {
+                when (val status = repository.testSupabaseConnection()) {
+                    is SupabaseConnectionStatus.Connected -> {
+                        repository.switchDatabaseMode(DatabaseMode.SUPABASE)
+                        repository.refreshSupabaseWorkspace()
+                        withContext(Dispatchers.Main) { onResult(true, null) }
+                    }
+                    is SupabaseConnectionStatus.NotConfigured -> {
+                        _databaseSwitchError.value = status.message
+                        withContext(Dispatchers.Main) { onResult(false, status.message) }
+                    }
+                    is SupabaseConnectionStatus.Disconnected -> {
+                        _databaseSwitchError.value = status.message
+                        withContext(Dispatchers.Main) { onResult(false, status.message) }
+                    }
+                    is SupabaseConnectionStatus.SessionRequired -> {
+                        _databaseSwitchError.value = status.message
+                        withContext(Dispatchers.Main) { onResult(false, status.message) }
+                    }
+                    else -> {
+                        val msg = "Cannot connect to Supabase right now."
+                        _databaseSwitchError.value = msg
+                        withContext(Dispatchers.Main) { onResult(false, msg) }
+                    }
+                }
+            } finally {
+                _isSwitchingDatabase.value = false
+            }
+        }
+    }
+
+    fun syncLocalToSupabase(context: Context) {
         viewModelScope.launch {
             val userId = _userId.value ?: return@launch
             try {
-                val count = repository.syncLocalToGoogleCloud(userId)
+                val count = repository.syncLocalToSupabase(userId)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Uploaded $count logs to Google Cloud", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Uploaded $count logs to Supabase", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -150,13 +258,13 @@ class LogViewModel(
         }
     }
 
-    fun syncCloudToLocal(context: Context) {
+    fun syncSupabaseToLocal(context: Context) {
         viewModelScope.launch {
             val userId = _userId.value ?: return@launch
             try {
-                val count = repository.syncGoogleCloudToLocal(userId)
+                val count = repository.syncSupabaseToLocal(userId)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Downloaded $count logs from Google Cloud", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Downloaded $count logs from Supabase", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -168,34 +276,50 @@ class LogViewModel(
 
     fun clearFilters() {
         _searchQuery.value = ""
-        _selectedLevel.value = ""
-        _selectedCategoryId.value = 0L
+        _selectedTagId.value = ""
+        _selectedCategoryId.value = ""
         _filterPinned.value = false
         _filterHasFile.value = false
     }
 
-    fun insertLog(log: LogEntry) = viewModelScope.launch {
-        repository.insertLog(log)
+    fun insertLog(log: LogEntry, tagIds: List<String> = emptyList()) = viewModelScope.launch {
+        repository.insertLog(log, tagIds)
     }
 
-    fun updateLog(log: LogEntry) = viewModelScope.launch {
-        repository.updateLog(log)
+    fun updateLog(log: LogEntry, tagIds: List<String>? = null) = viewModelScope.launch {
+        repository.updateLog(log, tagIds)
     }
 
     fun deleteLog(log: LogEntry) = viewModelScope.launch {
         repository.deleteLog(log)
     }
 
-    fun togglePin(id: Long) = viewModelScope.launch {
+    fun togglePin(id: String) = viewModelScope.launch {
         repository.togglePin(id)
     }
 
     fun insertCategory(category: Category) = viewModelScope.launch {
-        repository.insertCategory(category)
+        val uid = _userId.value ?: return@launch
+        repository.insertCategory(category.copy(userId = uid))
     }
 
     fun deleteCategory(category: Category) = viewModelScope.launch {
         repository.deleteCategory(category)
+    }
+
+    fun insertTag(tag: Tag, onCreated: (String) -> Unit = {}) = viewModelScope.launch {
+        val uid = _userId.value ?: return@launch
+        val id = repository.insertTag(tag.copy(userId = uid))
+        withContext(Dispatchers.Main) {
+            onCreated(id)
+        }
+    }
+
+    fun deleteTag(tag: Tag) = viewModelScope.launch {
+        repository.deleteTag(tag)
+        if (_selectedTagId.value == tag.id) {
+            _selectedTagId.value = ""
+        }
     }
 
     fun logout() = viewModelScope.launch {
@@ -220,7 +344,7 @@ class LogViewModel(
 
     fun importLogs(context: Context, uri: Uri, format: String = "json") {
         viewModelScope.launch {
-            val userId = _userId.value ?: 0L
+            val userId = _userId.value ?: return@launch
             val imported = withContext(Dispatchers.IO) {
                 if (format == "json") {
                     ImportExportUtils.importFromJson(context, uri)
@@ -229,54 +353,74 @@ class LogViewModel(
                 }
             }
             if (imported != null) {
-                val categories = allCategories.value
+                val categories = allCategories.value.toMutableList()
+                val tags = allTags.value.toMutableList()
+
                 imported.forEach { extLog ->
                     // Resolve category
-                    var catId = 0L
-                    
-                    // 1. Try match by ID if it's one of user's categories
-                    if (extLog.categoryId != null && (categories.any { it.id == extLog.categoryId })) {
+                    var catId: String? = null
+
+                    if (!extLog.categoryId.isNullOrBlank() && categories.any { it.id == extLog.categoryId }) {
                         catId = extLog.categoryId
                     }
-                    
-                    // 2. Try match by name
-                    if (catId == 0L && extLog.categoryName != null) {
+
+                    if (catId == null && !extLog.categoryName.isNullOrBlank()) {
                         val match = categories.find { it.name.equals(extLog.categoryName, ignoreCase = true) }
                         catId = if (match != null) {
                             match.id
                         } else {
-                            // Create new category if it doesn't exist
                             val newCat = Category(
+                                userId = userId,
                                 name = extLog.categoryName,
-                                color = extLog.categoryColor ?: "#3b82f6",
-                                userId = userId
+                                color = extLog.categoryColor ?: "#3b82f6"
                             )
-                            repository.insertCategoryAndGetId(newCat)
+                            val newId = repository.insertCategory(newCat)
+                            categories.add(newCat.copy(id = newId))
+                            newId
                         }
                     }
-                    
-                    // 3. Fallback to General (usually id 1 or first available)
-                    if (catId == 0L) {
-                        catId = categories.find { it.name.lowercase() == "general" }?.id 
-                            ?: categories.firstOrNull()?.id 
-                            ?: 1L
+
+                    if (catId == null) {
+                        catId = categories.find { it.name.equals("General", ignoreCase = true) }?.id
+                            ?: categories.firstOrNull()?.id
+                    }
+
+                    // Resolve tags
+                    val resolvedTagIds = mutableListOf<String>()
+                    extLog.tags.forEach { tagName ->
+                        val cleanName = tagName.trim()
+                        if (cleanName.isNotEmpty()) {
+                            val existingTag = tags.find { it.name.equals(cleanName, ignoreCase = true) }
+                            if (existingTag != null) {
+                                resolvedTagIds.add(existingTag.id)
+                            } else {
+                                val newTag = Tag(userId = userId, name = cleanName)
+                                val newTagId = repository.insertTag(newTag)
+                                tags.add(newTag.copy(id = newTagId))
+                                resolvedTagIds.add(newTagId)
+                            }
+                        }
                     }
 
                     val timestamp = ImportExportUtils.parseTimestamp(extLog.createdAt)
-                    
+                    val updatedTs = if (!extLog.updatedAt.isNullOrBlank()) {
+                        ImportExportUtils.parseTimestamp(extLog.updatedAt)
+                    } else {
+                        timestamp
+                    }
+
                     val log = LogEntry(
-                        message = extLog.message,
-                        level = extLog.level,
-                        categoryId = catId,
                         userId = userId,
+                        message = extLog.message,
+                        categoryId = catId,
                         pinned = extLog.pinned,
                         createdAt = timestamp,
-                        updatedAt = ImportExportUtils.parseTimestamp(extLog.updatedAt),
+                        updatedAt = updatedTs,
                         attachmentName = extLog.attachmentName,
                         attachmentPath = extLog.attachmentPath,
                         attachmentSize = extLog.attachmentSize
                     )
-                    repository.insertLog(log)
+                    repository.insertLog(log, resolvedTagIds)
                 }
                 withContext(Dispatchers.Main) {
                     Toast.makeText(context, "Imported ${imported.size} logs", Toast.LENGTH_SHORT).show()

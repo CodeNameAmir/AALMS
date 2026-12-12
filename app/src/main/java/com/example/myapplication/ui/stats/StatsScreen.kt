@@ -8,7 +8,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,10 +21,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.myapplication.data.CategoryCount
-import com.example.myapplication.data.DayCount
-import com.example.myapplication.data.LevelCount
+import com.example.myapplication.data.TagCount
+import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.ui.logs.parseColor
-import com.example.myapplication.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -32,14 +32,16 @@ fun StatsScreen(
     onBack: () -> Unit
 ) {
     val totalLogs by viewModel.totalLogs.collectAsState()
-    val levelCounts by viewModel.logCountsByLevel.collectAsState()
+    val tagCounts by viewModel.logCountsByTag.collectAsState()
     val categoryCounts by viewModel.logCountsByCategory.collectAsState()
+    val dayCounts by viewModel.logCountsByDay.collectAsState()
     val databaseMode by viewModel.databaseMode.collectAsState()
+    val supabaseError by viewModel.supabaseError.collectAsState()
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { 
+                title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Statistics", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         Spacer(modifier = Modifier.width(12.dp))
@@ -49,10 +51,7 @@ fun StatsScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
                         ) {
                             Text(
-                                text = if (databaseMode == com.example.myapplication.data.model.DatabaseMode.GOOGLE_CLOUD) 
-                                    "Google Cloud" 
-                                else 
-                                    "Local SQLite",
+                                text = if (databaseMode == DatabaseMode.SUPABASE) "Supabase" else "Local SQLite",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -63,7 +62,7 @@ fun StatsScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -83,33 +82,89 @@ fun StatsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Summary Grid
+            if (databaseMode == DatabaseMode.SUPABASE && supabaseError != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.CloudOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Supabase Connection Error",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontSize = 14.sp
+                            )
+                        }
+                        Text(
+                            text = supabaseError ?: "",
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontSize = 12.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { viewModel.retrySupabaseLoad() }) {
+                                Text("Retry", fontSize = 12.sp)
+                            }
+                            OutlinedButton(onClick = { viewModel.switchToLocal() }) {
+                                Text("Switch to Local", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatCard("Total Logs", totalLogs.toString(), Modifier.weight(1f))
                 StatCard("Categories", categoryCounts.size.toString(), Modifier.weight(1f))
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val errorCount = levelCounts.find { it.level == "ERROR" }?.count ?: 0
-                val critCount = levelCounts.find { it.level == "CRITICAL" }?.count ?: 0
-                StatCard("Errors", errorCount.toString(), Modifier.weight(1f), color = rememberLogLevelColor("ERROR"))
-                StatCard("Critical", critCount.toString(), Modifier.weight(1f), color = rememberLogLevelColor("CRITICAL"))
+                StatCard("Active Tags", tagCounts.size.toString(), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+                StatCard("Active Days", dayCounts.size.toString(), Modifier.weight(1f), color = Color(0xFF10B981))
             }
 
-            // Level Stats
-            ChartCard(title = "Logs by Level") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    levelCounts.forEach { lc ->
-                        LevelStatRow(lc.level, lc.count, totalLogs)
+            // Tag Stats
+            ChartCard(title = "Logs by Tag") {
+                if (tagCounts.isEmpty()) {
+                    Text(
+                        text = "No tagged logs yet.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        tagCounts.forEach { tc ->
+                            TagStatRow(tc, totalLogs)
+                        }
                     }
                 }
             }
 
             // Category Stats
             ChartCard(title = "Logs by Category") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    categoryCounts.forEach { cc ->
-                        CategoryStatRow(cc, totalLogs)
+                if (categoryCounts.isEmpty()) {
+                    Text(
+                        text = "No categorized logs yet.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        categoryCounts.forEach { cc ->
+                            CategoryStatRow(cc, totalLogs)
+                        }
                     }
                 }
             }
@@ -172,16 +227,24 @@ fun ChartCard(title: String, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun LevelStatRow(level: String, count: Int, total: Int) {
-    val progress = if (total > 0) count.toFloat() / total else 0f
-    val color = rememberLogLevelColor(level)
-    
+fun TagStatRow(tc: TagCount, total: Int) {
+    val progress = if (total > 0) (tc.count.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val color = parseColor(tc.tagColor)
+
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
             Spacer(modifier = Modifier.width(8.dp))
-            Text(level, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(80.dp))
-            Text(count.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text(
+                "#${tc.tagName}",
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.width(96.dp),
+                overflow = TextOverflow.Ellipsis,
+                maxLines = 1
+            )
+            Text(tc.count.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             Spacer(modifier = Modifier.weight(1f))
             Text("${(progress * 100).toInt()}%", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
@@ -200,14 +263,22 @@ fun LevelStatRow(level: String, count: Int, total: Int) {
 
 @Composable
 fun CategoryStatRow(cc: CategoryCount, total: Int) {
-    val progress = if (total > 0) cc.count.toFloat() / total else 0f
+    val progress = if (total > 0) (cc.count.toFloat() / total).coerceIn(0f, 1f) else 0f
     val color = parseColor(cc.categoryColor)
 
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
             Spacer(modifier = Modifier.width(8.dp))
-            Text(cc.categoryName, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(80.dp), overflow = TextOverflow.Ellipsis, maxLines = 1)
+            Text(
+                cc.categoryName,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.width(96.dp),
+                overflow = TextOverflow.Ellipsis,
+                maxLines = 1
+            )
             Text(cc.count.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             Spacer(modifier = Modifier.weight(1f))
             Text("${(progress * 100).toInt()}%", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
