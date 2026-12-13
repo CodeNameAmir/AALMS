@@ -1,137 +1,517 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr" data-theme="dark">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sign In - Logbook</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Logbook — Structured Log Manager</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
-    :root {
-      --bg: #0f1014; --bg-2: #14161b; --bg-3: #1a1d24; --border: #23262f;
-      --border-2: #2c303c; --text: #f3f4f6; --muted: #7e8698; --accent: #3b82f6;
-      --radius: 12px;
+    :root, :root[data-theme="dark"] {
+      --bg: #0f1115;
+      --surface: #15181e;
+      --surface-2: #0f1115;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --border-focus: #3b82f6;
+      --text: #eef0f4;
+      --text-muted: #a1a8b3;
+      --text-dim: #6e7684;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.1);
+      --btn-ghost: #15181e;
+      --btn-ghost-hover: #212630;
     }
-    * { box-sizing: border-box; }
+    :root[data-theme="midnight"] {
+      --bg: #090e1a;
+      --surface: #0f172a;
+      --surface-2: #090e1a;
+      --border: rgba(148, 163, 184, 0.12);
+      --border-strong: rgba(148, 163, 184, 0.22);
+      --border-focus: #3b82f6;
+      --text: #e8edf7;
+      --text-muted: #98a6c0;
+      --text-dim: #667594;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --danger: #f87171;
+      --danger-bg: rgba(248, 113, 113, 0.1);
+      --btn-ghost: #0f172a;
+      --btn-ghost-hover: #1d2a48;
+    }
+    :root[data-theme="light"] {
+      --bg: #f5f5f4;
+      --surface: #ffffff;
+      --surface-2: #f5f5f4;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --border-focus: #2563eb;
+      --text: #18181b;
+      --text-muted: #52525b;
+      --text-dim: #71717a;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --danger: #dc2626;
+      --danger-bg: rgba(220, 38, 38, 0.08);
+      --btn-ghost: #ffffff;
+      --btn-ghost-hover: #e7e5e4;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      margin: 0;
-      font-family: "Vazirmatn", "Noto Sans Arabic", "Tahoma", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      background: var(--bg); color: var(--text);
-      display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 20px;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Plus Jakarta Sans', 'Vazirmatn', system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 20px 28px;
       -webkit-font-smoothing: antialiased;
     }
-    .auth-card {
-      background: var(--bg-2); border: 1px solid var(--border);
-      padding: 28px; border-radius: var(--radius); width: 100%; max-width: 400px;
-      box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+    html[dir="rtl"] body {
+      font-family: 'Vazirmatn', 'Plus Jakarta Sans', system-ui, sans-serif;
     }
-    .auth-header { margin-bottom: 22px; }
-    .auth-header h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
-    .auth-header p { color: var(--muted); margin: 5px 0 0; font-size: 13px; }
 
-    .form-group { margin-bottom: 14px; }
-    .form-group label { display: block; margin-bottom: 6px; font-size: 12px; color: var(--muted); font-weight: 500; }
-    .form-group input {
-      width: 100%; height: 38px; padding: 0 12px; background: var(--bg); border: 1px solid var(--border-2);
-      border-radius: 8px; color: var(--text); outline: none; font-size: 13.5px;
-      transition: border-color .15s;
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
     }
-    .form-group input:focus { border-color: var(--accent); }
-
-    .btn {
-      width: 100%; height: 38px; background: var(--accent); color: #fff;
-      border: none; border-radius: 8px; font-weight: 600; cursor: pointer;
-      transition: background 0.15s; font-size: 13.5px; margin-top: 6px;
+    .brand {
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.01em;
     }
-    .btn:hover { background: #2563eb; }
-    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
-
-    .closed-notice {
-      margin-top: 16px;
-      padding: 11px 12px;
-      background: var(--bg-3);
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--btn-ghost);
       border: 1px solid var(--border);
+      color: var(--text-muted);
+      padding: 6px 12px;
       border-radius: 8px;
-      font-size: 12px;
-      line-height: 1.45;
-      color: var(--muted);
-      text-align: center;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
     }
-    .closed-notice strong { color: var(--text); display: block; margin-bottom: 2px; }
+    .pill-btn:hover {
+      background: var(--btn-ghost-hover);
+      color: var(--text);
+    }
 
-    .toast {
-      position: fixed; top: 18px; right: 18px; padding: 11px 15px;
-      border-radius: 8px; color: var(--text); font-size: 13px; display: none;
-      background: var(--bg-2); border: 1px solid var(--border-2); border-left: 3px solid #ef4444;
-      box-shadow: 0 12px 30px rgba(0,0,0,.55); z-index: 1100;
+    .center-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 0;
     }
-    .toast.success { border-left-color: #22c55e; }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px;
+    }
+    .card h1 {
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      margin-bottom: 6px;
+    }
+    .card .subtitle {
+      font-size: 0.84rem;
+      color: var(--text-muted);
+      margin-bottom: 22px;
+      line-height: 1.5;
+    }
+
+    .field { margin-bottom: 16px; }
+    .field label {
+      display: block;
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .input-wrap input {
+      width: 100%;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .input-wrap input.has-icon {
+      padding-inline-end: 38px;
+    }
+    .input-wrap input:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+    }
+    .eye-btn {
+      position: absolute;
+      inset-inline-end: 8px;
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      cursor: pointer;
+      padding: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .eye-btn:hover { color: var(--text); }
+
+    .error-box {
+      display: none;
+      background: var(--danger-bg);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: var(--danger);
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      margin-bottom: 16px;
+    }
+    .error-box.show { display: block; }
+
+    .submit-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 0.875rem;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      margin-top: 6px;
+      transition: background 0.15s, opacity 0.15s;
+    }
+    .submit-btn:hover { background: var(--primary-hover); }
+    .submit-btn:disabled { opacity: 0.65; cursor: not-allowed; }
+
+    .note {
+      margin-top: 16px;
+      text-align: center;
+      font-size: 0.76rem;
+      color: var(--text-dim);
+      line-height: 1.5;
+    }
+
+    .db-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 3px;
+      margin-bottom: 18px;
+    }
+    .db-tab {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      padding: 8px 10px;
+      border-radius: 7px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .db-tab.active {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 0.76rem;
+      color: var(--text-dim);
+      text-align: center;
+      padding-top: 12px;
+    }
   </style>
 </head>
 <body>
-
-  <div class="auth-card" id="loginBox">
-    <div class="auth-header">
-      <h1>Logbook</h1>
-      <p>Sign in with your Local SQLite or Supabase account</p>
+  <header class="topbar">
+    <div class="brand" data-i18n="brand">Logbook</div>
+    <div class="topbar-actions">
+      <button type="button" class="pill-btn" id="langBtn" onclick="toggleLang()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
+        <span id="langLabel">فارسی</span>
+      </button>
+      <button type="button" class="pill-btn" id="themeBtn" onclick="toggleTheme()">
+        <svg id="themeIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        <span id="themeLabel">Light</span>
+      </button>
     </div>
+  </header>
 
-    <form id="loginForm">
-      <div class="form-group">
-        <label>Username</label>
-        <input type="text" id="loginUser" required autocomplete="username" placeholder="Enter username">
-      </div>
-      <div class="form-group">
-        <label>Password</label>
-        <input type="password" id="loginPass" required autocomplete="current-password" placeholder="••••••••">
-      </div>
-      <button type="submit" class="btn" id="loginBtn">Sign In</button>
-    </form>
+  <main class="center-wrap">
+    <div class="card">
+      <h1 data-i18n="title">Sign in to Logbook</h1>
+      <p class="subtitle" data-i18n="subtitle">Access your private Supabase-backed log workspace.</p>
 
-    <div class="closed-notice" id="registrationClosedNotice">
-      <strong>Registration Closed</strong>
-      Public registration is closed. Only an administrator can create new accounts.
+      <div class="db-tabs">
+        <button type="button" class="db-tab active" id="tabPg" onclick="setDbType('postgres')" data-i18n="dbPostgres">Supabase Postgres</button>
+        <button type="button" class="db-tab" id="tabLocal" onclick="setDbType('local')" data-i18n="dbLocal">Local SQLite</button>
+      </div>
+
+      <div class="error-box" id="errBox"></div>
+      <div class="error-box" id="okBox" style="background:rgba(16,185,129,0.12);border-color:rgba(16,185,129,0.35);color:#10b981"></div>
+
+      <form id="loginForm" autocomplete="on">
+        <div class="field">
+          <label for="username" data-i18n="username">Username</label>
+          <div class="input-wrap">
+            <input type="text" id="username" name="username" required autocomplete="username" autofocus>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="password" data-i18n="password">Password</label>
+          <div class="input-wrap">
+            <input type="password" id="password" name="password" class="has-icon" required autocomplete="current-password">
+            <button type="button" class="eye-btn" id="eyeBtn" onclick="togglePassword()" aria-label="Toggle password">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="submit-btn" id="submitBtn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span id="submitLabel" data-i18n="signin">Sign In</span>
+        </button>
+      </form>
+
+      <div id="localAuthSwitch" style="display:none;margin-top:14px;text-align:center;font-size:0.82rem;color:var(--text-muted)">
+        <span id="switchPrompt">Need a local account?</span>
+        <button type="button" id="switchModeBtn" onclick="toggleAuthMode()" style="background:none;border:none;color:var(--primary);font-weight:600;cursor:pointer;font-family:inherit;margin-inline-start:4px">Sign Up</button>
+      </div>
+      <p class="note" id="cloudNote" data-i18n="note">Public registration is disabled for cloud database.</p>
     </div>
-  </div>
+  </main>
 
-  <div id="toast" class="toast"></div>
+  <footer class="footer">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+    <span data-i18n="footer">Per-user isolated Postgres storage with encrypted credentials and persistent sessions</span>
+  </footer>
 
   <script>
-    function showToast(msg, type = 'error') {
-      const t = document.getElementById('toast');
-      t.textContent = msg;
-      t.className = 'toast ' + type;
-      t.style.display = 'block';
-      setTimeout(() => { t.style.display = 'none'; }, 4000);
-    }
-
-    async function api(url, data) {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data)
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Request failed');
-      return json;
-    }
-
-    document.getElementById('loginForm').onsubmit = async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById('loginBtn');
-      btn.disabled = true;
-      btn.textContent = 'Signing in...';
-      try {
-        await api('/api/login', {
-          username: document.getElementById('loginUser').value.trim(),
-          password: document.getElementById('loginPass').value
-        });
-        window.location.href = '/';
-      } catch (err) {
-        showToast(err.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Sign In';
+    const i18n = {
+      en: {
+        brand: 'Logbook',
+        title: 'Sign in to Logbook',
+        subtitle: 'Access your private Supabase-backed log workspace.',
+        username: 'Username',
+        password: 'Password',
+        signin: 'Sign In',
+        signingIn: 'Signing in…',
+        signup: 'Create Local Account',
+        signingUp: 'Creating account…',
+        accountCreated: 'Account created! You can now sign in.',
+        note: 'Public registration is disabled for cloud database.',
+        pgNotConfigured: 'Supabase Postgres is not configured (set SUPABASE_KEY in Secrets).',
+        needAccount: 'Need a local account?',
+        haveAccount: 'Already have a local account?',
+        signupLink: 'Sign Up',
+        signinLink: 'Sign In',
+        footer: 'Per-user isolated Postgres storage with encrypted credentials and persistent sessions',
+        langToggle: 'فارسی',
+        light: 'Light',
+        dark: 'Dark',
+        dbPostgres: 'Supabase Postgres',
+        dbLocal: 'Local SQLite'
+      },
+      fa: {
+        brand: 'دفترچه لاگ',
+        title: 'ورود به دفترچه لاگ',
+        subtitle: 'به فضای کاری خصوصی خود با ذخیره‌سازی اشتراکی وارد شوید.',
+        username: 'نام کاربری',
+        password: 'رمز عبور',
+        signin: 'ورود',
+        signingIn: 'در حال ورود…',
+        signup: 'ساخت حساب لوکال',
+        signingUp: 'در حال ساخت حساب…',
+        accountCreated: 'حساب ساخته شد! اکنون می‌توانید وارد شوید.',
+        note: 'ثبت‌نام عمومی برای دیتابیس ابری غیرفعال است.',
+        pgNotConfigured: 'اتصال Supabase تنظیم نشده است (مقدار SUPABASE_KEY را بررسی کنید).',
+        needAccount: 'حساب لوکال ندارید؟',
+        haveAccount: 'قبلاً حساب ساخته‌اید؟',
+        signupLink: 'ثبت‌نام',
+        signinLink: 'ورود',
+        footer: 'ذخیره‌سازی ایزوله برای هر کاربر با رمزنگاری و نشست‌های ماندگار',
+        langToggle: 'English',
+        light: 'روشن',
+        dark: 'تیره',
+        dbPostgres: 'دیتابیس Supabase',
+        dbLocal: 'دیتابیس لوکال (SQLite)'
       }
     };
+
+    let lang = localStorage.getItem('lb_lang') || 'en';
+    let theme = localStorage.getItem('lb_theme') || localStorage.getItem('theme') || 'dark';
+    let dbType = localStorage.getItem('lb_db_type') || 'postgres';
+    let authMode = 'signin';
+    let pgConnected = false;
+
+    function updateAuthUI() {
+      const t = i18n[lang] || i18n.en;
+      const isLocal = dbType === 'local';
+      if (!isLocal) authMode = 'signin';
+
+      document.getElementById('localAuthSwitch').style.display = isLocal ? 'block' : 'none';
+      const noteEl = document.getElementById('cloudNote');
+      if (isLocal) {
+        noteEl.style.display = 'none';
+      } else {
+        noteEl.style.display = 'block';
+        noteEl.textContent = pgConnected ? t.note : t.pgNotConfigured;
+      }
+
+      document.getElementById('submitLabel').textContent = authMode === 'signup' ? t.signup : t.signin;
+      document.getElementById('switchPrompt').textContent = authMode === 'signup' ? t.haveAccount : t.needAccount;
+      document.getElementById('switchModeBtn').textContent = authMode === 'signup' ? t.signinLink : t.signupLink;
+    }
+
+    function toggleAuthMode() {
+      if (dbType !== 'local') return;
+      authMode = authMode === 'signin' ? 'signup' : 'signin';
+      document.getElementById('errBox').classList.remove('show');
+      document.getElementById('okBox').classList.remove('show');
+      updateAuthUI();
+    }
+
+    function setDbType(type) {
+      dbType = type;
+      localStorage.setItem('lb_db_type', type);
+      document.getElementById('tabPg').classList.toggle('active', type === 'postgres');
+      document.getElementById('tabLocal').classList.toggle('active', type === 'local');
+      document.getElementById('errBox').classList.remove('show');
+      document.getElementById('okBox').classList.remove('show');
+      updateAuthUI();
+    }
+
+    async function loadConfig() {
+      try {
+        const res = await fetch('/api/config');
+        const cfg = await res.json();
+        pgConnected = !!cfg.postgres_connected;
+      } catch {}
+      setDbType(dbType);
+    }
+
+    function applyPrefs() {
+      document.documentElement.setAttribute('data-theme', theme);
+      document.documentElement.setAttribute('lang', lang);
+      document.documentElement.setAttribute('dir', lang === 'fa' ? 'rtl' : 'ltr');
+      const t = i18n[lang] || i18n.en;
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const k = el.getAttribute('data-i18n');
+        if (t[k]) el.textContent = t[k];
+      });
+      document.getElementById('langLabel').textContent = t.langToggle;
+      document.getElementById('themeLabel').textContent = theme === 'dark' ? t.light : t.dark;
+      updateAuthUI();
+    }
+
+    function toggleLang() {
+      lang = lang === 'en' ? 'fa' : 'en';
+      localStorage.setItem('lb_lang', lang);
+      applyPrefs();
+    }
+
+    function toggleTheme() {
+      theme = theme === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('lb_theme', theme);
+      applyPrefs();
+    }
+
+    function togglePassword() {
+      const inp = document.getElementById('password');
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    }
+
+    applyPrefs();
+    loadConfig();
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById('errBox');
+      const okBox = document.getElementById('okBox');
+      const btn = document.getElementById('submitBtn');
+      const span = document.getElementById('submitLabel');
+      const t = i18n[lang] || i18n.en;
+      errBox.classList.remove('show');
+      okBox.classList.remove('show');
+      btn.disabled = true;
+      span.textContent = authMode === 'signup' ? t.signingUp : t.signingIn;
+
+      try {
+        const payload = {
+          username: document.getElementById('username').value.trim(),
+          password: document.getElementById('password').value,
+          db_type: dbType
+        };
+        const endpoint = authMode === 'signup' ? '/api/signup' : '/api/login';
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'Request failed');
+        }
+        if (authMode === 'signup') {
+          authMode = 'signin';
+          updateAuthUI();
+          okBox.textContent = t.accountCreated;
+          okBox.classList.add('show');
+          btn.disabled = false;
+          return;
+        }
+        window.location.href = '/';
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.add('show');
+        btn.disabled = false;
+        span.textContent = authMode === 'signup' ? t.signup : t.signin;
+      }
+    });
   </script>
 </body>
 </html>

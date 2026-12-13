@@ -32,6 +32,9 @@ class AuthViewModel(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
 
+    private val _successMessage = MutableStateFlow<String?>(null)
+    val successMessage: StateFlow<String?> = _successMessage
+
     init {
         refreshLocalUsersState()
         viewModelScope.launch {
@@ -48,6 +51,7 @@ class AuthViewModel(
     fun setDatabaseMode(mode: DatabaseMode) {
         viewModelScope.launch {
             userManager.setDatabaseMode(mode)
+            _successMessage.value = null
             _error.value = if (mode == DatabaseMode.SUPABASE && !userManager.isInternetAvailable()) {
                 "No internet connection. Cannot reach Supabase server."
             } else {
@@ -60,10 +64,16 @@ class AuthViewModel(
         _error.value = null
     }
 
+    fun clearMessages() {
+        _error.value = null
+        _successMessage.value = null
+    }
+
     fun login(username: String, passwordPlain: String, onSuccess: () -> Unit) {
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
+            _successMessage.value = null
             try {
                 if (databaseMode.value == DatabaseMode.SUPABASE && !userManager.isInternetAvailable()) {
                     _error.value = "No internet connection. Cannot reach Supabase server."
@@ -80,10 +90,37 @@ class AuthViewModel(
         }
     }
 
+    fun registerLocal(username: String, passwordPlain: String, onRegistered: () -> Unit) {
+        viewModelScope.launch {
+            _loading.value = true
+            _error.value = null
+            _successMessage.value = null
+            try {
+                if (databaseMode.value != DatabaseMode.LOCAL) {
+                    _error.value = "Public registration is disabled for cloud database."
+                    return@launch
+                }
+                val (success, msg) = userManager.register(username.trim(), passwordPlain)
+                _hasLocalUsers.value = userManager.hasAnyLocalUsers()
+                if (success) {
+                    _successMessage.value = "Account created! You can now sign in."
+                    onRegistered()
+                } else {
+                    _error.value = msg ?: "Failed to create local account"
+                }
+            } catch (e: Exception) {
+                _error.value = "Error: ${e.localizedMessage ?: "Unknown error"}"
+            } finally {
+                _loading.value = false
+            }
+        }
+    }
+
     fun bootstrapLocalAdmin(username: String, passwordPlain: String, onSuccess: () -> Unit) {
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
+            _successMessage.value = null
             try {
                 val (success, msg) = userManager.bootstrapLocalAdmin(passwordPlain, username)
                 _hasLocalUsers.value = userManager.hasAnyLocalUsers()

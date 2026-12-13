@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.myapplication.data.LogWithCategory
+import com.example.myapplication.data.UserManager
 import com.example.myapplication.data.model.Category
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.model.LogEntry
@@ -102,12 +105,23 @@ fun LogListScreen(
         }
     }
 
-    var isServerRunning by remember { mutableStateOf(LogServerService.isRunning) }
+    val serverPort by viewModel.serverPort.collectAsState()
+    val isServerRunning by LogServerService.isRunningFlow.collectAsState()
+    val activeServerPort by LogServerService.activePortFlow.collectAsState()
+    val serverError by LogServerService.serverErrorFlow.collectAsState()
+    var showServerPortDialog by remember { mutableStateOf(false) }
     var showAddCategoryDialog by remember { mutableStateOf(false) }
     var showDeleteCategoryDialog by remember { mutableStateOf(false) }
     var showAddTagDialog by remember { mutableStateOf(false) }
     var showDeleteTagDialog by remember { mutableStateOf(false) }
     var logToDelete by remember { mutableStateOf<LogEntry?>(null) }
+
+    LaunchedEffect(serverError) {
+        serverError?.let { err ->
+            viewModel.showToast(err, isError = true)
+            LogServerService.clearServerError()
+        }
+    }
 
     val exportJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let { viewModel.exportLogs(context, it, "json") }
@@ -126,13 +140,13 @@ fun LogListScreen(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         if (isGranted) {
-            startServer(context) { isServerRunning = it }
+            startServer(context, serverPort)
         }
     }
 
     fun toggleServer() {
         if (isServerRunning) {
-            stopServer(context) { isServerRunning = false }
+            stopServer(context)
         } else {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -140,8 +154,28 @@ fun LogListScreen(
                     return
                 }
             }
-            startServer(context) { isServerRunning = it }
+            startServer(context, serverPort)
         }
+    }
+
+    if (showServerPortDialog) {
+        ServerPortDialog(
+            currentPort = serverPort,
+            isServerRunning = isServerRunning,
+            activePort = activeServerPort,
+            onDismiss = { showServerPortDialog = false },
+            onConfirm = { newPort ->
+                showServerPortDialog = false
+                viewModel.updateServerPort(newPort) { savedPort ->
+                    if (isServerRunning) {
+                        restartServer(context, savedPort)
+                        viewModel.showToast("Server restarted on port $savedPort")
+                    } else {
+                        viewModel.showToast("Server port set to $savedPort")
+                    }
+                }
+            }
+        )
     }
 
     if (showAddCategoryDialog) {
@@ -507,7 +541,14 @@ fun LogListScreen(
                         )
                         if (isServerRunning) {
                             val ip = LogServerService.getLocalIpAddress() ?: "0.0.0.0"
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable { showServerPortDialog = true }
+                                    .padding(vertical = 2.dp)
+                                    .testTag("server_address_badge")
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .size(6.dp)
@@ -516,7 +557,7 @@ fun LogListScreen(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "$ip:8080",
+                                    text = "$ip:$activeServerPort",
                                     fontSize = 11.sp,
                                     color = Color(0xFF86EFAC),
                                     fontWeight = FontWeight.SemiBold
@@ -604,6 +645,25 @@ fun LogListScreen(
                                     menuExpanded = false
                                     toggleServer()
                                 }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Default.SettingsEthernet,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Server Port ($serverPort)", color = MaterialTheme.colorScheme.onSurface)
+                                    }
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    showServerPortDialog = true
+                                },
+                                modifier = Modifier.testTag("menu_server_port")
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                             DropdownMenuItem(
@@ -1004,22 +1064,34 @@ private fun FloatingToastPill(
     }
 }
 
-private fun startServer(context: android.content.Context, onUpdate: (Boolean) -> Unit) {
-    val intent = Intent(context, LogServerService::class.java)
-    intent.action = LogServerService.ACTION_START
+private fun startServer(context: android.content.Context, port: Int) {
+    val intent = Intent(context, LogServerService::class.java).apply {
+        action = LogServerService.ACTION_START
+        putExtra(LogServerService.EXTRA_PORT, port)
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         context.startForegroundService(intent)
     } else {
         context.startService(intent)
     }
-    onUpdate(true)
 }
 
-private fun stopServer(context: android.content.Context, onUpdate: (Boolean) -> Unit) {
+private fun restartServer(context: android.content.Context, port: Int) {
+    val intent = Intent(context, LogServerService::class.java).apply {
+        action = LogServerService.ACTION_RESTART
+        putExtra(LogServerService.EXTRA_PORT, port)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        context.startForegroundService(intent)
+    } else {
+        context.startService(intent)
+    }
+}
+
+private fun stopServer(context: android.content.Context) {
     val intent = Intent(context, LogServerService::class.java)
     intent.action = LogServerService.ACTION_STOP
     context.stopService(intent)
-    onUpdate(false)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -2172,6 +2244,123 @@ fun AdminUsersDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("Close", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface
+    )
+}
+
+@Composable
+fun ServerPortDialog(
+    currentPort: Int,
+    isServerRunning: Boolean,
+    activePort: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    var portInput by remember(currentPort) { mutableStateOf(currentPort.toString()) }
+    val parsedPort = portInput.toIntOrNull()
+    val isValid = parsedPort != null && parsedPort in UserManager.MIN_SERVER_PORT..UserManager.MAX_SERVER_PORT
+    val presets = listOf(8080, 8081, 3000, 8888)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.SettingsEthernet,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Web Server Port", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Set the TCP port (${UserManager.MIN_SERVER_PORT}–${UserManager.MAX_SERVER_PORT}) used by the local web server.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = portInput,
+                    onValueChange = { next ->
+                        val digits = next.filter { it.isDigit() }.take(5)
+                        portInput = digits
+                    },
+                    label = { Text("Port Number") },
+                    singleLine = true,
+                    isError = portInput.isNotEmpty() && !isValid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("server_port_input"),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface
+                    )
+                )
+
+                if (portInput.isEmpty() || !isValid) {
+                    Text(
+                        text = "Enter a valid port between ${UserManager.MIN_SERVER_PORT} and ${UserManager.MAX_SERVER_PORT}.",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 11.sp
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { preset ->
+                        val selected = parsedPort == preset
+                        FilterChip(
+                            selected = selected,
+                            onClick = { portInput = preset.toString() },
+                            label = { Text(preset.toString(), fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (isServerRunning) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = "Server is currently running on port $activePort. Saving will restart it on the new port.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { parsedPort?.let(onConfirm) },
+                enabled = isValid,
+                modifier = Modifier.testTag("save_server_port_button")
+            ) {
+                Text(if (isServerRunning) "Save & Restart" else "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         containerColor = MaterialTheme.colorScheme.surface,

@@ -70,9 +70,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -209,6 +214,9 @@ data class ErrorResponse(val error: String)
 data class SuccessResponse(val success: Boolean)
 
 @Serializable
+data class ConfigResponse(val postgres_connected: Boolean)
+
+@Serializable
 data class LogMutationResponse(
     val success: Boolean,
     val log: LogApiResponse? = null
@@ -247,6 +255,7 @@ class LogServerService : Service() {
     private var server: EmbeddedServer<*, *>? = null
     private val serviceJob = Job()
     private val serviceScope = CoroutineScope(Dispatchers.IO + serviceJob)
+    private val serverMutex = Mutex()
     private var wifiLock: WifiManager.WifiLock? = null
 
     private val _logFlow = MutableSharedFlow<LogApiResponse>(extraBufferCapacity = 10)
@@ -255,9 +264,29 @@ class LogServerService : Service() {
     companion object {
         const val ACTION_START = "START_SERVER"
         const val ACTION_STOP = "STOP_SERVER"
+        const val ACTION_RESTART = "RESTART_SERVER"
+        const val EXTRA_PORT = "EXTRA_PORT"
+        const val DEFAULT_PORT = 8080
+        const val MIN_PORT = 1024
+        const val MAX_PORT = 65535
         const val NOTIFICATION_ID = 101
         const val CHANNEL_ID = "log_server_channel"
+
         var isRunning = false
+        var activePort = DEFAULT_PORT
+
+        private val _isRunningFlow = MutableStateFlow(false)
+        val isRunningFlow: StateFlow<Boolean> = _isRunningFlow.asStateFlow()
+
+        private val _activePortFlow = MutableStateFlow(DEFAULT_PORT)
+        val activePortFlow: StateFlow<Int> = _activePortFlow.asStateFlow()
+
+        private val _serverErrorFlow = MutableStateFlow<String?>(null)
+        val serverErrorFlow: StateFlow<String?> = _serverErrorFlow.asStateFlow()
+
+        fun clearServerError() {
+            _serverErrorFlow.value = null
+        }
 
         fun getLocalIpAddress(): String? {
             try {
@@ -280,11 +309,17 @@ class LogServerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val requestedPort = intent?.getIntExtra(EXTRA_PORT, -1)?.takeIf { it in MIN_PORT..MAX_PORT }
         when (intent?.action) {
             ACTION_START -> {
                 createNotificationChannel()
                 startForeground(NOTIFICATION_ID, createNotification("Starting server..."))
-                startServer()
+                startServer(requestedPort = requestedPort, forceRestart = false)
+            }
+            ACTION_RESTART -> {
+                createNotificationChannel()
+                startForeground(NOTIFICATION_ID, createNotification("Restarting server..."))
+                startServer(requestedPort = requestedPort, forceRestart = true)
             }
             ACTION_STOP -> {
                 stopSelf()
@@ -318,14 +353,7 @@ class LogServerService : Service() {
         )
     }
 
-    private fun startServer() {
-        if (isRunning) return
-        isRunning = true
-
-        wifiLock = (getSystemService(Context.WIFI_SERVICE) as WifiManager)
-            .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "LogServerLock")
-        wifiLock?.acquire()
-
+    private fun startServer(requestedPort: Int? = null, forceRestart: Boolean = false) {
         val logApp = application as LogApplication
         val repository = logApp.repository
         val logDao = logApp.database.logDao()
@@ -377,8 +405,41 @@ class LogServerService : Service() {
         }
 
         serviceScope.launch {
-            try {
-                server = embeddedServer(CIO, port = 8080, host = "0.0.0.0") {
+            serverMutex.withLock {
+                if (isRunning && !forceRestart) return@withLock
+
+                val resolvedPort = requestedPort
+                    ?: try {
+                        logApp.userManager.serverPort.first().takeIf { it in MIN_PORT..MAX_PORT } ?: DEFAULT_PORT
+                    } catch (_: Exception) {
+                        DEFAULT_PORT
+                    }
+
+                if (server != null) {
+                    try {
+                        server?.stop(300, 600)
+                    } catch (_: Exception) {
+                    }
+                    server = null
+                    isRunning = false
+                    _isRunningFlow.value = false
+                }
+
+                if (wifiLock == null) {
+                    wifiLock = (getSystemService(Context.WIFI_SERVICE) as WifiManager)
+                        .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "LogServerLock")
+                }
+                if (wifiLock?.isHeld != true) {
+                    try {
+                        wifiLock?.acquire()
+                    } catch (_: Exception) {
+                    }
+                }
+
+                _serverErrorFlow.value = null
+
+                try {
+                    server = embeddedServer(CIO, port = resolvedPort, host = "0.0.0.0") {
                     install(ContentNegotiation) {
                         json(Json {
                             prettyPrint = true
@@ -403,6 +464,7 @@ class LogServerService : Service() {
 
                             val isAuthPath = path.startsWith("/api/login") ||
                                 path.startsWith("/api/signup") ||
+                                path == "/api/config" ||
                                 path == "/login" ||
                                 path.startsWith("/static")
 
@@ -497,20 +559,29 @@ class LogServerService : Service() {
                         }
 
                         route("/api") {
+                            get("/config") {
+                                call.respond(ConfigResponse(postgres_connected = SupabaseManager.isConfigured()))
+                            }
+
                             post("/login") {
                                 try {
                                     val params = call.receive<Map<String, String>>()
                                     val username = params["username"]?.trim() ?: ""
                                     val password = params["password"] ?: ""
+                                    val requestedDbType = params["db_type"]?.trim()?.lowercase()
                                     if (username.isBlank() || password.isBlank()) {
                                         call.respond(HttpStatusCode.BadRequest, ErrorResponse("Username and password are required"))
                                         return@post
                                     }
 
-                                    val appMode = try {
-                                        repository.userManager.databaseMode.first()
-                                    } catch (_: Exception) {
-                                        DatabaseMode.LOCAL
+                                    val appMode = when (requestedDbType) {
+                                        "postgres", "supabase" -> DatabaseMode.SUPABASE
+                                        "local", "sqlite" -> DatabaseMode.LOCAL
+                                        else -> try {
+                                            repository.userManager.databaseMode.first()
+                                        } catch (_: Exception) {
+                                            DatabaseMode.LOCAL
+                                        }
                                     }
 
                                     if (appMode == DatabaseMode.SUPABASE) {
@@ -518,6 +589,13 @@ class LogServerService : Service() {
                                             call.respond(
                                                 HttpStatusCode.BadRequest,
                                                 ErrorResponse("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+                                            )
+                                            return@post
+                                        }
+                                        if (!repository.userManager.isInternetAvailable()) {
+                                            call.respond(
+                                                HttpStatusCode.ServiceUnavailable,
+                                                ErrorResponse("No internet connection. Cannot reach Supabase server.")
                                             )
                                             return@post
                                         }
@@ -574,10 +652,62 @@ class LogServerService : Service() {
                             }
 
                             post("/signup") {
-                                call.respond(
-                                    HttpStatusCode.Forbidden,
-                                    ErrorResponse("Public registration is closed. Only an administrator can create new accounts.")
-                                )
+                                try {
+                                    val params = call.receive<Map<String, String>>()
+                                    val dbType = params["db_type"]?.trim()?.lowercase() ?: "postgres"
+                                    if (dbType != "local" && dbType != "sqlite") {
+                                        call.respond(
+                                            HttpStatusCode.Forbidden,
+                                            ErrorResponse("Public registration is disabled for cloud database.")
+                                        )
+                                        return@post
+                                    }
+
+                                    val username = params["username"]?.trim() ?: ""
+                                    val password = params["password"] ?: ""
+                                    if (username.length < 2 || username.length > 64) {
+                                        call.respond(
+                                            HttpStatusCode.BadRequest,
+                                            ErrorResponse("Username must be between 2 and 64 characters")
+                                        )
+                                        return@post
+                                    }
+                                    if (password.length < 4 || password.length > 128) {
+                                        call.respond(
+                                            HttpStatusCode.BadRequest,
+                                            ErrorResponse("Password must be between 4 and 128 characters")
+                                        )
+                                        return@post
+                                    }
+
+                                    val existing = logDao.getUserByUsername(username)
+                                        ?: if (username != username.lowercase()) {
+                                            logDao.getUserByUsername(username.lowercase())
+                                        } else {
+                                            null
+                                        }
+                                    if (existing != null) {
+                                        call.respond(
+                                            HttpStatusCode.Conflict,
+                                            ErrorResponse("Username \"$username\" already exists")
+                                        )
+                                        return@post
+                                    }
+
+                                    val newUser = User(
+                                        username = username,
+                                        passwordHash = PasswordUtils.hashPassword(password),
+                                        mustChangePassword = false
+                                    )
+                                    logDao.insertUser(newUser)
+                                    seedLocalDefaultsIfEmpty(newUser.id)
+                                    call.respond(HttpStatusCode.Created, SuccessResponse(true))
+                                } catch (e: Exception) {
+                                    call.respond(
+                                        HttpStatusCode.InternalServerError,
+                                        ErrorResponse(e.message ?: "Sign up error")
+                                    )
+                                }
                             }
 
                             authenticateSession {
@@ -1450,13 +1580,24 @@ class LogServerService : Service() {
                         }
                     }
                 }
-                server?.start(wait = false)
-                val ip = getLocalIpAddress() ?: "Unknown IP"
-                updateNotification("Server running at http://$ip:8080")
-            } catch (e: Exception) {
-                isRunning = false
-                wifiLock?.release()
-                updateNotification("Server error: ${e.message}")
+                    server?.start(wait = false)
+                    isRunning = true
+                    _isRunningFlow.value = true
+                    activePort = resolvedPort
+                    _activePortFlow.value = resolvedPort
+                    val ip = getLocalIpAddress() ?: "Unknown IP"
+                    updateNotification("Server running at http://$ip:$resolvedPort")
+                } catch (e: Exception) {
+                    isRunning = false
+                    _isRunningFlow.value = false
+                    server = null
+                    _serverErrorFlow.value = "Failed to start server on port $resolvedPort: ${e.message ?: "Port unavailable"}"
+                    try {
+                        if (wifiLock?.isHeld == true) wifiLock?.release()
+                    } catch (_: Exception) {
+                    }
+                    updateNotification("Server error (port $resolvedPort): ${e.message}")
+                }
             }
         }
     }
@@ -1495,8 +1636,18 @@ class LogServerService : Service() {
 
     override fun onDestroy() {
         isRunning = false
-        server?.stop(1000, 2000)
-        wifiLock?.release()
+        _isRunningFlow.value = false
+        try {
+            server?.stop(500, 1000)
+        } catch (_: Exception) {
+        }
+        server = null
+        try {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
+            }
+        } catch (_: Exception) {
+        }
         serviceJob.cancel()
         super.onDestroy()
     }

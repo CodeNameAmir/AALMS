@@ -81,6 +81,25 @@ textarea{
   border-color:rgba(59,130,246,.55) !important;
   color:#93c5fd !important;
 }
+.refresh-btn.spinning svg{animation:ptrSpin .75s linear infinite}
+@keyframes ptrSpin{to{transform:rotate(360deg)}}
+.ptr-bar{
+  display:flex; justify-content:center; align-items:center;
+  height:0; overflow:hidden; opacity:0;
+  transition:height .18s ease, opacity .18s ease;
+  pointer-events:none;
+}
+.ptr-bar.pulling{transition:none}
+.ptr-pill{
+  display:inline-flex; align-items:center; gap:8px;
+  padding:6px 13px; border-radius:999px;
+  background:var(--bg-2); border:1px solid var(--border-2);
+  color:var(--text-soft); font-size:12px; font-weight:500;
+  box-shadow:0 6px 18px var(--menu-shadow);
+}
+.ptr-bar.ready .ptr-pill{border-color:var(--accent); color:var(--text)}
+.ptr-bar.refreshing .ptr-icon{animation:ptrSpin .75s linear infinite; color:var(--accent)}
+html, body{overscroll-behavior-y:contain}
 
 /* App Shell */
 .app-shell{
@@ -348,17 +367,39 @@ tr.new-row{animation:flash .8s ease}
 .tag-chip:hover{background:var(--hover); border-color:var(--border)}
 .tag-chip .hash{font-weight:700}
 
-.tag-picker{display:flex; flex-wrap:wrap; gap:8px; margin-top:4px}
+.tag-picker{display:flex; flex-wrap:wrap; gap:6px; align-items:center}
 .tag-option{
-  display:inline-flex; align-items:center; gap:6px;
-  padding:5px 11px; border-radius:999px; font-size:12px; font-weight:500;
-  background:var(--bg-3); border:1px solid var(--border); color:var(--text);
+  display:inline-flex; align-items:center; gap:4px;
+  padding:3px 9px; border-radius:6px;
+  font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size:12px; font-weight:500;
+  background:var(--bg-3); border:1px solid var(--border); color:var(--text-soft);
   cursor:pointer;
 }
-.tag-option.selected{border-color:var(--accent); box-shadow:0 0 0 1px var(--accent)}
-.tag-dot{width:8px; height:8px; border-radius:50%; display:inline-block}
-.inline-new-tag{display:flex; gap:8px; margin-top:10px}
-.inline-new-tag input{flex:1}
+.tag-option:hover{background:var(--hover); border-color:var(--border-2); color:var(--text)}
+.tag-option.selected{border-color:var(--accent); color:var(--text)}
+.tag-option .hash{font-weight:700}
+.existing-tags-row{display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:10px}
+.existing-tags-label{font-size:12px; color:var(--muted)}
+.log-cat-pin-row{display:flex; align-items:flex-end; gap:16px; flex-wrap:wrap; margin-bottom:14px}
+.log-cat-pin-row .field{flex:1; min-width:190px; margin-bottom:0}
+.log-pin-wrap{
+  display:inline-flex; align-items:center; gap:8px; height:38px;
+  font-size:13px; color:var(--text); cursor:pointer; user-select:none; margin:0;
+}
+.log-pin-wrap input[type=checkbox]{width:15px; height:15px; margin:0; accent-color:var(--accent)}
+#logModal .field label, #logModal .log-cat-pin-row label{
+  text-transform:none; letter-spacing:0; font-size:13px; font-weight:500; color:var(--text-soft);
+}
+#logModal textarea, #logModal .mono-input{
+  background:var(--bg); border-color:var(--border);
+}
+#logModal textarea::placeholder, #logModal .mono-input::placeholder{
+  font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12.5px;
+}
+#logModal .mono-input{
+  font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:13px;
+}
 
 .manage-list{
   display:flex; flex-direction:column; gap:8px; max-height:220px; overflow-y:auto;
@@ -734,6 +775,10 @@ tr.new-row{animation:flash .8s ease}
         <button type="button" class="btn btn-primary" id="btnAddLog">
           <span>+</span><span>Add Log</span>
         </button>
+        <button type="button" class="btn refresh-btn" id="btnRefreshLogs" title="Refresh logs" aria-label="Refresh logs">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          <span class="btn-label">Refresh</span>
+        </button>
         <button type="button" class="btn" id="btnAddCategory" title="New Category">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
           <span class="btn-label">Category</span>
@@ -771,7 +816,13 @@ tr.new-row{animation:flash .8s ease}
       </div>
     </header>
 
-    <main class="workspace">
+    <main class="workspace" id="workspaceMain">
+      <div class="ptr-bar" id="ptrBar" aria-hidden="true">
+        <div class="ptr-pill" id="ptrPill">
+          <svg class="ptr-icon" id="ptrIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          <span id="ptrText">Pull to refresh</span>
+        </div>
+      </div>
       <!-- LOGS TAB -->
       <section id="tabLogs">
         <div class="filters">
@@ -882,27 +933,29 @@ tr.new-row{animation:flash .8s ease}
     </div>
     <div class="modal-body">
       <div class="field">
-        <label>Message</label>
-        <textarea id="lmMessage" dir="auto" maxlength="10000" placeholder="Enter log message…"></textarea>
+        <label for="lmMessage">Message</label>
+        <textarea id="lmMessage" dir="auto" maxlength="10000" style="min-height:126px" placeholder="Write a log note, command snippet, link, or event..."></textarea>
       </div>
-      <div class="field">
-        <label>Category</label>
-        <select id="lmCategory"></select>
-      </div>
-      <div class="field">
-        <label>Tags</label>
-        <div class="tag-picker" id="lmTagsPicker"></div>
-        <div class="inline-new-tag">
-          <input type="text" id="lmNewTagName" maxlength="32" placeholder="Quick add tag…" />
-          <button type="button" class="btn btn-sm" id="lmQuickAddTag">+ Add Tag</button>
+      <div class="log-cat-pin-row">
+        <div class="field">
+          <label for="lmCategory">Category</label>
+          <select id="lmCategory"></select>
         </div>
-      </div>
-      <div class="field pin-field">
-        <label>
-          <input type="checkbox" id="lmPinned" /> Pin this log
+        <label class="log-pin-wrap" for="lmPinned">
+          <input type="checkbox" id="lmPinned" />
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#eab308" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+          <span>Pin to top of feed</span>
         </label>
       </div>
-      <div class="field" id="attachWrap" style="margin-top:14px">
+      <div class="field" style="margin-bottom:0">
+        <label for="lmTagInput">Tags (press Enter or comma to add)</label>
+        <input type="text" id="lmTagInput" class="mono-input" maxlength="128" placeholder="prod, nginx, backup..." />
+        <div class="existing-tags-row">
+          <span class="existing-tags-label">Existing:</span>
+          <div class="tag-picker" id="lmTagsPicker"></div>
+        </div>
+      </div>
+      <div class="field" id="attachWrap" style="margin-top:14px; margin-bottom:0">
         <label>Attachment <span id="attachCloudNote" style="text-transform:none; font-weight:400; color:var(--muted)"></span></label>
         <div id="attachCurrent" style="margin-bottom:8px"></div>
         <input type="file" id="lmFile" />
@@ -910,7 +963,7 @@ tr.new-row{animation:flash .8s ease}
     </div>
     <div class="modal-foot">
       <button type="button" class="btn" data-close>Cancel</button>
-      <button type="button" class="btn btn-primary" id="lmSave">Save</button>
+      <button type="button" class="btn btn-primary" id="lmSave">Save Log</button>
     </div>
   </div>
 </div>
@@ -1567,7 +1620,7 @@ tr.new-row{animation:flash .8s ease}
     if (!wrap) return;
     wrap.textContent = '';
     if (!state.tags.length) {
-      wrap.appendChild(el('span', { style: { fontSize: '12px', color: 'var(--muted)' } }, ['No tags yet. Create one below.']));
+      wrap.appendChild(el('span', { style: { fontSize: '12px', color: 'var(--muted)' } }, ['None yet']));
       return;
     }
     for (const t of state.tags) {
@@ -1575,10 +1628,10 @@ tr.new-row{animation:flash .8s ease}
       const chip = el('button', {
         type: 'button',
         class: 'tag-option' + (selected ? ' selected' : ''),
-        style: selected ? { background: hexToRgba(t.color, 0.2), borderColor: t.color } : {}
+        style: selected ? { background: hexToRgba(t.color, 0.18), borderColor: t.color } : {}
       }, [
-        el('span', { class: 'tag-dot', style: { background: t.color || '#64748b' } }),
-        '#' + t.name
+        el('span', { class: 'hash', style: { color: t.color || '#64748b' } }, ['#']),
+        el('span', {}, [t.name])
       ]);
       chip.addEventListener('click', () => {
         if (state.selectedLogTagIds.has(t.id)) state.selectedLogTagIds.delete(t.id);
@@ -1933,12 +1986,15 @@ tr.new-row{animation:flash .8s ease}
 
     state.selectedLogTagIds = new Set((log && log.tags) ? log.tags.map(t => t.id) : []);
     renderLogTagPicker();
-    $('#lmNewTagName').value = '';
+    $('#lmTagInput').value = '';
 
-    $('#attachCloudNote').textContent = currentDbMode === 'SUPABASE' ? '(Local only — CMS does not sync attachments)' : '';
+    const isCloud = currentDbMode === 'SUPABASE';
+    $('#attachWrap').classList.toggle('hidden', isCloud);
+    $('#lmFile').disabled = isCloud;
+    $('#attachCloudNote').textContent = '';
     const cur = $('#attachCurrent');
     cur.textContent = '';
-    if (log && log.attachment_name) {
+    if (!isCloud && log && log.attachment_name) {
       cur.appendChild(el('div', {}, [
         '📎 ' + log.attachment_name + ' (' + fmtSize(log.attachment_size) + ') ',
         el('a', { href: '/uploads/' + encodeURIComponent(log.attachment_path), target: '_blank' }, ['Download']),
@@ -1966,27 +2022,73 @@ tr.new-row{animation:flash .8s ease}
 
   $('#btnAddLog').addEventListener('click', () => openLogModal(null));
 
-  $('#lmQuickAddTag').addEventListener('click', async () => {
-    const name = $('#lmNewTagName').value.trim();
-    if (!name) return;
-    try {
-      const created = await api('/api/tags', {
-        method: 'POST',
-        body: JSON.stringify({ name, color: PALETTE[state.tags.length % PALETTE.length] })
-      });
+  async function commitTagTokensFromInput(rawText) {
+    const names = rawText
+      .split(',')
+      .map(s => s.trim().replace(/^#+/, '').trim())
+      .filter(Boolean);
+    if (!names.length) return;
+    let createdAny = false;
+    for (const name of names) {
+      const existing = state.tags.find(t => (t.name || '').toLowerCase() === name.toLowerCase());
+      if (existing) {
+        state.selectedLogTagIds.add(existing.id);
+      } else {
+        const created = await api('/api/tags', {
+          method: 'POST',
+          body: JSON.stringify({ name, color: PALETTE[state.tags.length % PALETTE.length] })
+        });
+        state.tags.push(created);
+        state.selectedLogTagIds.add(created.id);
+        createdAny = true;
+      }
+    }
+    if (createdAny) {
       await loadTags();
-      state.selectedLogTagIds.add(created.id);
-      renderLogTagPicker();
-      $('#lmNewTagName').value = '';
-      toast('Tag added', 'ok');
       loadStats(true);
-    } catch (e) {
-      toast(e.message, 'error');
+    }
+    renderLogTagPicker();
+  }
+
+  $('#lmTagInput').addEventListener('keydown', async (e) => {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      const val = $('#lmTagInput').value;
+      $('#lmTagInput').value = '';
+      try {
+        await commitTagTokensFromInput(val);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+  });
+
+  $('#lmTagInput').addEventListener('input', async () => {
+    const val = $('#lmTagInput').value;
+    if (val.includes(',')) {
+      const parts = val.split(',');
+      const remainder = parts.pop() || '';
+      $('#lmTagInput').value = remainder;
+      try {
+        await commitTagTokensFromInput(parts.join(','));
+      } catch (err) {
+        toast(err.message, 'error');
+      }
     }
   });
 
   $('#lmSave').addEventListener('click', async () => {
     const saveBtn = $('#lmSave');
+    const pendingTagText = $('#lmTagInput').value.trim();
+    if (pendingTagText) {
+      $('#lmTagInput').value = '';
+      try {
+        await commitTagTokensFromInput(pendingTagText);
+      } catch (err) {
+        toast(err.message, 'error');
+        return;
+      }
+    }
     const catVal = $('#lmCategory').value;
     const body = {
       message: $('#lmMessage').value.trim(),
@@ -2007,7 +2109,7 @@ tr.new-row{animation:flash .8s ease}
       } else {
         saved = await api('/api/logs', { method: 'POST', body: JSON.stringify(body) });
       }
-      const file = $('#lmFile').files[0];
+      const file = currentDbMode === 'SUPABASE' ? null : $('#lmFile').files[0];
       if (file) {
         saveBtn.textContent = 'Uploading file…';
         const fd = new FormData();
@@ -2028,7 +2130,7 @@ tr.new-row{animation:flash .8s ease}
       toast(e.message, 'error');
     } finally {
       saveBtn.disabled = false;
-      saveBtn.textContent = 'Save';
+      saveBtn.textContent = 'Save Log';
     }
   });
 
@@ -2518,11 +2620,9 @@ tr.new-row{animation:flash .8s ease}
     charts.day.update();
   }
 
-  // =========== Polling Real-time Sync ===========
+  // =========== Connection State & Query Helpers ===========
   const connEl = $('#connStatus');
-  let pollTimer = null;
   let currentLogSignature = '';
-  let consecutivePollFailures = 0;
 
   function buildCurrentLogQuery() {
     const qs = new URLSearchParams();
@@ -2561,55 +2661,120 @@ tr.new-row{animation:flash .8s ease}
     connEl.querySelector('.txt').textContent = 'connecting…';
   }
 
-  function flashRow(id) {
-    setTimeout(() => {
-      const row = document.querySelector(`tr[data-id="${CSS.escape(String(id))}"]`);
-      if (row) {
-        row.classList.add('new-row');
-        setTimeout(() => row.classList.remove('new-row'), 900);
-      }
-    }, 50);
+  // =========== Manual Refresh & Mobile Pull-to-Refresh ===========
+  const refreshBtn = $('#btnRefreshLogs');
+  const ptrBar = $('#ptrBar');
+  const ptrIcon = $('#ptrIcon');
+  const ptrText = $('#ptrText');
+  let isManualRefreshing = false;
+
+  function resetPtrBar() {
+    ptrBar.classList.remove('pulling', 'ready', 'refreshing');
+    ptrBar.style.height = '0px';
+    ptrBar.style.opacity = '0';
+    ptrIcon.style.transform = '';
+    ptrText.textContent = 'Pull to refresh';
   }
 
-  function syncVisibleLogs(logs, total) {
-    const nextLogs = logs || [];
-    const nextSignature = buildLogsSignature(nextLogs, total || 0);
-    if (nextSignature === currentLogSignature) return false;
-    const previousIDs = new Set(state.logs.map(l => l.id));
-    state.logs = nextLogs;
-    state.totalLogs = total || 0;
-    currentLogSignature = nextSignature;
-    renderLogs();
-    updatePagination();
-    for (const l of nextLogs) {
-      if (!previousIDs.has(l.id)) flashRow(l.id);
+  async function manualRefresh(fromPull = false) {
+    if (isManualRefreshing) return;
+    isManualRefreshing = true;
+    refreshBtn.classList.add('spinning');
+    refreshBtn.disabled = true;
+    if (fromPull) {
+      ptrBar.classList.remove('pulling', 'ready');
+      ptrBar.classList.add('refreshing');
+      ptrBar.style.height = '46px';
+      ptrBar.style.opacity = '1';
+      ptrIcon.style.transform = '';
+      ptrText.textContent = 'Refreshing…';
     }
-    return true;
+    try {
+      await Promise.all([loadCategories(), loadTags()]);
+      const res = await loadLogs();
+      await loadStats(true);
+      if (res) toast('Refreshed', 'ok');
+    } catch (e) {
+      // loadCategories/loadLogs already surface error banner & toast
+    } finally {
+      isManualRefreshing = false;
+      refreshBtn.classList.remove('spinning');
+      refreshBtn.disabled = false;
+      resetPtrBar();
+    }
   }
 
-  function pollForChanges() {
-    api('/api/logs?' + buildCurrentLogQuery()).then(res => {
-      consecutivePollFailures = 0;
-      setConnState('online');
-      setWorkspaceError(null);
-      const visibleChanged = syncVisibleLogs(res.logs || [], res.total || 0);
-      if (visibleChanged) loadStats();
-    }).catch((err) => {
-      consecutivePollFailures++;
-      if (currentDbMode === 'SUPABASE' && err && err.message) {
-        setConnState('offline');
-        setWorkspaceError(err.message);
-      } else {
-        setConnState(consecutivePollFailures >= 3 ? 'offline' : 'connecting');
+  refreshBtn.addEventListener('click', () => manualRefresh(false));
+
+  (() => {
+    const target = $('#workspaceMain');
+    let tracking = false;
+    let pulling = false;
+    let startY = 0;
+    let startX = 0;
+    let pullDist = 0;
+    const THRESHOLD = 52;
+
+    target.addEventListener('touchstart', (e) => {
+      if (isManualRefreshing || e.touches.length !== 1) return;
+      if (document.querySelector('.modal-backdrop.show')) return;
+      if (e.target && e.target.closest('input, textarea, select, button, .actions-menu')) return;
+      const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+      if (scrollTop > 2) return;
+      tracking = true;
+      pulling = false;
+      pullDist = 0;
+      startY = e.touches[0].clientY;
+      startX = e.touches[0].clientX;
+    }, { passive: true });
+
+    target.addEventListener('touchmove', (e) => {
+      if (!tracking || isManualRefreshing || e.touches.length !== 1) return;
+      const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+      if (scrollTop > 2 && !pulling) {
+        tracking = false;
+        return;
       }
-    });
-  }
+      const dy = e.touches[0].clientY - startY;
+      const dx = Math.abs(e.touches[0].clientX - startX);
+      if (!pulling) {
+        if (dy < 10 || dx > dy) {
+          if (dy < -8) tracking = false;
+          return;
+        }
+        pulling = true;
+        ptrBar.classList.add('pulling');
+      }
+      if (dy <= 0) {
+        pullDist = 0;
+        resetPtrBar();
+        return;
+      }
+      if (e.cancelable) e.preventDefault();
+      pullDist = Math.min(76, (dy - 8) * 0.45);
+      ptrBar.style.height = Math.round(pullDist) + 'px';
+      ptrBar.style.opacity = String(Math.min(1, pullDist / 34));
+      ptrIcon.style.transform = 'rotate(' + Math.round(pullDist * 4) + 'deg)';
+      const ready = pullDist >= THRESHOLD;
+      ptrBar.classList.toggle('ready', ready);
+      ptrText.textContent = ready ? 'Release to refresh' : 'Pull to refresh';
+    }, { passive: false });
 
-  function startPolling() {
-    setConnState('connecting');
-    pollForChanges();
-    pollTimer = setInterval(pollForChanges, 5000);
-  }
+    function endTouch() {
+      if (!tracking) return;
+      tracking = false;
+      if (!pulling) return;
+      pulling = false;
+      if (pullDist >= THRESHOLD) {
+        manualRefresh(true);
+      } else {
+        resetPtrBar();
+      }
+    }
+
+    target.addEventListener('touchend', endTouch, { passive: true });
+    target.addEventListener('touchcancel', endTouch, { passive: true });
+  })();
 
   // =========== Dropdown Menus ===========
   const dataMenu = $('#dataMenu');
@@ -2981,18 +3146,18 @@ tr.new-row{animation:flash .8s ease}
 
   // =========== Init ===========
   (async () => {
+    setConnState('connecting');
     try {
       await loadMe();
       await loadDatabaseMode();
       await Promise.all([loadCategories(), loadTags()]);
       await loadStats(true);
       await loadLogs();
-      startPolling();
     } catch (e) {
       if (e.message === 'unauthorized') window.location.href = '/login';
       else {
+        setConnState('offline');
         toast('Init error: ' + e.message, 'error');
-        startPolling();
       }
     }
   })();

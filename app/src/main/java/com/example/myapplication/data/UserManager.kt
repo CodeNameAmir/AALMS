@@ -3,6 +3,7 @@ package com.example.myapplication.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.myapplication.data.model.Category
@@ -31,6 +32,13 @@ class UserManager(
     private val DATABASE_MODE_KEY = stringPreferencesKey("database_mode")
     private val MUST_CHANGE_PASSWORD_KEY = booleanPreferencesKey("must_change_password")
     private val SUPABASE_TOKEN_KEY = stringPreferencesKey("supabase_token")
+    private val SERVER_PORT_KEY = intPreferencesKey("server_port")
+
+    companion object {
+        const val DEFAULT_SERVER_PORT = 8080
+        const val MIN_SERVER_PORT = 1024
+        const val MAX_SERVER_PORT = 65535
+    }
 
     init {
         supabaseLogService.setTokenProvider {
@@ -75,6 +83,18 @@ class UserManager(
             DatabaseMode.valueOf(modeStr)
         } catch (_: Exception) {
             DatabaseMode.LOCAL
+        }
+    }
+
+    val serverPort: Flow<Int> = context.dataStore.data.map { prefs ->
+        val port = prefs[SERVER_PORT_KEY] ?: DEFAULT_SERVER_PORT
+        if (port in MIN_SERVER_PORT..MAX_SERVER_PORT) port else DEFAULT_SERVER_PORT
+    }
+
+    suspend fun setServerPort(port: Int) {
+        val validPort = port.coerceIn(MIN_SERVER_PORT, MAX_SERVER_PORT)
+        context.dataStore.edit { prefs ->
+            prefs[SERVER_PORT_KEY] = validPort
         }
     }
 
@@ -212,9 +232,39 @@ class UserManager(
         }
     }
 
-    @Suppress("UNUSED_PARAMETER")
     suspend fun register(username: String, passwordPlain: String): Pair<Boolean, String?> {
-        return Pair(false, "Public registration is closed. Only an administrator can create new accounts.")
+        return try {
+            if (databaseMode.first() != DatabaseMode.LOCAL) {
+                return Pair(false, "Public registration is disabled for cloud database.")
+            }
+            val cleanUsername = username.trim()
+            if (cleanUsername.length < 2 || cleanUsername.length > 64) {
+                return Pair(false, "Username must be between 2 and 64 characters.")
+            }
+            if (passwordPlain.length < 4 || passwordPlain.length > 128) {
+                return Pair(false, "Password must be between 4 and 128 characters.")
+            }
+            val existing = logDao.getUserByUsername(cleanUsername)
+                ?: if (cleanUsername != cleanUsername.lowercase()) {
+                    logDao.getUserByUsername(cleanUsername.lowercase())
+                } else {
+                    null
+                }
+            if (existing != null) {
+                return Pair(false, "Username \"$cleanUsername\" already exists.")
+            }
+            val newUser = User(
+                username = cleanUsername,
+                passwordHash = PasswordUtils.hashPassword(passwordPlain),
+                mustChangePassword = false
+            )
+            logDao.insertUser(newUser)
+            seedLocalDefaultsIfEmpty(newUser.id)
+            Pair(true, null)
+        } catch (e: Exception) {
+            android.util.Log.e("UserManager", "Local registration failed", e)
+            Pair(false, e.localizedMessage ?: "Failed to create local account")
+        }
     }
 
     suspend fun bootstrapLocalAdmin(passwordPlain: String, username: String = "admin"): Pair<Boolean, String?> {
