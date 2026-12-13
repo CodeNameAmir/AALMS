@@ -14,10 +14,51 @@ android {
         applicationId = "com.example.myapplication"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        val ciVersionCode = (providers.gradleProperty("versionCode").orNull
+            ?: System.getenv("APP_VERSION_CODE"))
+            ?.toIntOrNull()
+            ?.takeIf { it > 0 }
+        val ciVersionName = (providers.gradleProperty("versionName").orNull
+            ?: System.getenv("APP_VERSION_NAME"))
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+        versionCode = ciVersionCode ?: 1
+        versionName = ciVersionName ?: "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    val releaseStorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+        ?: providers.gradleProperty("ANDROID_KEYSTORE_PATH").orNull
+    val releaseStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+        ?: providers.gradleProperty("ANDROID_KEYSTORE_PASSWORD").orNull
+    val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+        ?: providers.gradleProperty("ANDROID_KEY_ALIAS").orNull
+    val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+        ?: providers.gradleProperty("ANDROID_KEY_PASSWORD").orNull
+
+    val hasAnyReleaseSigningInput = !releaseStorePath.isNullOrBlank() ||
+        !releaseStorePassword.isNullOrBlank() ||
+        !releaseKeyAlias.isNullOrBlank() ||
+        !releaseKeyPassword.isNullOrBlank()
+
+    val hasReleaseSigning = if (hasAnyReleaseSigningInput) {
+        val missing = mutableListOf<String>()
+        if (releaseStorePath.isNullOrBlank()) missing += "ANDROID_KEYSTORE_PATH"
+        if (releaseStorePassword.isNullOrBlank()) missing += "ANDROID_KEYSTORE_PASSWORD"
+        if (releaseKeyAlias.isNullOrBlank()) missing += "ANDROID_KEY_ALIAS"
+        if (releaseKeyPassword.isNullOrBlank()) missing += "ANDROID_KEY_PASSWORD"
+        if (missing.isNotEmpty()) {
+            throw GradleException("Incomplete release signing configuration. Missing: ${missing.joinToString(", ")}")
+        }
+        val keystoreFile = rootProject.file(releaseStorePath!!)
+        if (!keystoreFile.isFile) {
+            throw GradleException("Release keystore file not found at: ${keystoreFile.absolutePath}")
+        }
+        true
+    } else {
+        false
     }
 
     signingConfigs {
@@ -27,6 +68,14 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -34,6 +83,9 @@ android {
             signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

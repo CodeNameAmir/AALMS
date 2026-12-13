@@ -54,6 +54,87 @@ Direct client-side `.from("...")` table access is intentionally **not used**. Al
    - Sign in on the Android app and tap the **Play** button in the top bar to start the embedded server.
    - Open the displayed URL (e.g., `http://192.168.1.10:8080`) in a browser on the same network.
 
+## 📦 Automated Releases (CI/CD with GitHub Actions)
+
+This repository includes a GitHub Actions workflow (`.github/workflows/release.yml`) that runs unit tests, builds a signed Release APK, verifies its signature and SHA-256 checksum, and publishes a GitHub Release automatically whenever a version tag (`v*`, such as `v1.0.0`) is pushed.
+
+### 1. Create a Permanent Release Keystore
+
+Generate a single release keystore **once** on your local machine and keep it backed up securely. Using the same signing key for all releases ensures future APK versions can be installed as updates over previous versions. **Never commit `.jks` or `.keystore` files to Git.**
+
+```bash
+keytool -genkeypair \
+  -v \
+  -keystore aalms-release.jks \
+  -alias aalms_release \
+  -keyalg RSA \
+  -keysize 2048 \
+  -validity 10000
+```
+
+Encode the keystore file to Base64 (single-line) so it can be stored in GitHub Secrets:
+
+- **Linux / macOS**:
+  ```bash
+  base64 -w 0 aalms-release.jks   # Linux
+  base64 -i aalms-release.jks | tr -d '\n'   # macOS
+  ```
+- **Windows (PowerShell)**:
+  ```powershell
+  [Convert]::ToBase64String([IO.File]::ReadAllBytes("aalms-release.jks"))
+  ```
+
+### 2. Configure GitHub Actions Secrets
+
+In your GitHub repository, go to **Settings → Secrets and variables → Actions → New repository secret** and add:
+
+| Secret Name | Value | Required |
+| --- | --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded contents of `aalms-release.jks` | Yes |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password | Yes |
+| `ANDROID_KEY_ALIAS` | Key alias (e.g., `aalms_release`) | Yes |
+| `ANDROID_KEY_PASSWORD` | Key password | Yes |
+| `SUPABASE_URL` | Supabase project URL (defaults to `.env.example` if omitted) | Optional |
+| `SUPABASE_KEY` | Supabase publishable/anon key | Optional |
+
+### 3. Publish the First Release
+
+Create and push a version tag:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+You can also trigger the workflow manually from **Actions → Android Release CI/CD → Run workflow** and enter a tag such as `v1.0.0`.
+
+During the run:
+- `versionName` is automatically set from the tag (e.g., `v1.0.0` → `"1.0.0"`).
+- `versionCode` is automatically incremented for each release (`1 + github.run_number`).
+- Unit tests (`:app:testDebugUnitTest`) must pass before the Release APK is built.
+
+### 4. Download the Final APK
+
+Once the workflow succeeds:
+1. Open the repository on GitHub and click **Releases** in the right sidebar (or `/releases`).
+2. Select the release matching your tag (e.g., `v1.0.0`).
+3. Download **`AALMS-v1.0.0.apk`** and **`AALMS-v1.0.0.apk.sha256`**.
+4. Optionally verify integrity locally:
+   ```bash
+   sha256sum -c AALMS-v1.0.0.apk.sha256
+   ```
+
+### 5. Publish Subsequent Versions
+
+To ship the next update, commit your changes and push a new SemVer tag:
+
+```bash
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+GitHub Actions will automatically run tests, increment `versionCode`, set `versionName` to `"1.1.0"`, sign `AALMS-v1.1.0.apk` with the same release key, and create the `v1.1.0` GitHub Release with auto-generated release notes. Re-running the workflow on an existing tag updates that release and replaces its assets cleanly without creating duplicates.
+
 ## 📄 License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

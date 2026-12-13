@@ -14,4 +14,8 @@
 .cxx
 local.properties
 .env
+*.jks
+*.keystore
+!debug.keystore
+keystore.properties
 
