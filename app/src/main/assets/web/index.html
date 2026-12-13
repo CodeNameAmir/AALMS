@@ -529,14 +529,18 @@ tr.new-row{animation:flash .8s ease}
 .dropdown-menu hr{border:none; border-top:1px solid var(--border); margin:5px 0}
 
 /* Toasts */
-.toasts{position:fixed; top:16px; right:16px; z-index:100; display:flex; flex-direction:column; gap:8px; pointer-events:none}
+.toasts{position:fixed; bottom:18px; right:18px; z-index:100; display:flex; flex-direction:column; align-items:flex-end; gap:8px; pointer-events:none}
 .toast{
-  background:var(--bg-2); border:1px solid var(--border-2); border-left:3px solid var(--accent);
-  padding:11px 14px; border-radius:8px; min-width:240px; box-shadow:0 12px 30px var(--menu-shadow);
-  font-size:13px; pointer-events:auto;
+  background:var(--bg-2); border:1px solid var(--border-2);
+  color:var(--text); padding:9px 14px; border-radius:8px;
+  box-shadow:0 10px 28px rgba(0,0,0,.45);
+  font-size:13px; font-weight:500; pointer-events:auto;
+  max-width:340px;
 }
-.toast.error{border-left-color:var(--red)}
-.toast.ok{border-left-color:var(--green)}
+.toast.ok{background:#10201a; border-color:rgba(16,185,129,.45); color:#a7f3d0}
+.toast.error{background:#261217; border-color:rgba(239,68,68,.5); color:#fca5a5}
+:root[data-theme="light"] .toast.ok{background:#ecfdf5; border-color:rgba(5,150,105,.45); color:#065f46}
+:root[data-theme="light"] .toast.error{background:#fef2f2; border-color:rgba(220,38,38,.45); color:#991b1b}
 
 .color-row{display:flex; align-items:center; gap:10px}
 .color-row input[type=color]{width:48px; height:36px; padding:2px}
@@ -1994,8 +1998,9 @@ tr.new-row{animation:flash .8s ease}
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving…';
     try {
+      const isEdit = Boolean(state.editingLogId);
       let saved;
-      if (state.editingLogId) {
+      if (isEdit) {
         saved = await api('/api/logs/' + encodeURIComponent(state.editingLogId), {
           method: 'PUT', body: JSON.stringify(body)
         });
@@ -2017,7 +2022,7 @@ tr.new-row{animation:flash .8s ease}
       }
       await loadLogs();
       closeModal('logModal');
-      toast('Saved', 'ok');
+      toast(isEdit ? 'Log updated' : 'Log added', 'ok');
       loadStats(true);
     } catch (e) {
       toast(e.message, 'error');
@@ -2047,7 +2052,7 @@ tr.new-row{animation:flash .8s ease}
   function copyText(txt) {
     if (navigator.clipboard && window.isSecureContext) {
       navigator.clipboard.writeText(txt).then(
-        () => toast('Copied', 'ok'),
+        () => toast('Log copied', 'ok'),
         () => fallbackCopy(txt)
       );
     } else {
@@ -2065,7 +2070,7 @@ tr.new-row{animation:flash .8s ease}
     ta.select();
     try {
       const ok = document.execCommand('copy');
-      toast(ok ? 'Copied' : 'Copy failed', ok ? 'ok' : 'error');
+      toast(ok ? 'Log copied' : 'Copy failed', ok ? 'ok' : 'error');
     } catch (e) {
       toast('Copy failed', 'error');
     }

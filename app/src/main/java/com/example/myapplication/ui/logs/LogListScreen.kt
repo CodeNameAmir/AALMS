@@ -10,6 +10,11 @@ import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -18,17 +23,21 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -76,6 +85,8 @@ fun LogListScreen(
     val supabaseError by viewModel.supabaseError.collectAsState()
     val isSwitchingDatabase by viewModel.isSwitchingDatabase.collectAsState()
     val databaseSwitchError by viewModel.databaseSwitchError.collectAsState()
+    val isRefreshing by viewModel.isRefreshing.collectAsState()
+    val toastState by viewModel.toastState.collectAsState()
     val currentUsername by viewModel.currentUsername.collectAsState()
     val mustChangePassword by viewModel.mustChangePassword.collectAsState()
     val isAdmin by viewModel.isAdmin.collectAsState()
@@ -83,6 +94,13 @@ fun LogListScreen(
     var showDatabaseDialog by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var showAdminUsersDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(toastState?.id) {
+        if (toastState != null) {
+            kotlinx.coroutines.delay(2600L)
+            viewModel.dismissToast()
+        }
+    }
 
     var isServerRunning by remember { mutableStateOf(LogServerService.isRunning) }
     var showAddCategoryDialog by remember { mutableStateOf(false) }
@@ -714,199 +732,275 @@ fun LogListScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
-        Column(
+        Box(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
         ) {
-            FilterSection(
-                searchQuery = searchQuery,
-                onSearchChange = viewModel::onSearchQueryChanged,
-                tags = tags,
-                selectedTagId = selectedTagId,
-                onTagChange = viewModel::onTagSelected,
-                categories = categories,
-                selectedCategoryId = selectedCategoryId,
-                onCategoryChange = viewModel::onCategorySelected,
-                filterPinned = filterPinned,
-                onFilterPinnedChange = viewModel::onFilterPinnedChanged,
-                filterHasFile = filterHasFile,
-                onFilterHasFileChange = viewModel::onFilterHasFileChanged,
-                onClearFilters = viewModel::clearFilters
-            )
+            Column(
+                modifier = Modifier.fillMaxSize()
+            ) {
+                FilterSection(
+                    searchQuery = searchQuery,
+                    onSearchChange = viewModel::onSearchQueryChanged,
+                    tags = tags,
+                    selectedTagId = selectedTagId,
+                    onTagChange = viewModel::onTagSelected,
+                    categories = categories,
+                    selectedCategoryId = selectedCategoryId,
+                    onCategoryChange = viewModel::onCategorySelected,
+                    filterPinned = filterPinned,
+                    onFilterPinnedChange = viewModel::onFilterPinnedChanged,
+                    filterHasFile = filterHasFile,
+                    onFilterHasFileChange = viewModel::onFilterHasFileChanged,
+                    onClearFilters = viewModel::clearFilters
+                )
 
-            if (databaseMode == DatabaseMode.SUPABASE && !supabaseError.isNullOrBlank()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .testTag("supabase_error_banner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                if (databaseMode == DatabaseMode.SUPABASE && !supabaseError.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("supabase_error_banner")
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.CloudOff,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.CloudOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Supabase Connection Error",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
                             Text(
-                                text = "Supabase Connection Error",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
+                                text = supabaseError ?: "",
+                                fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
-                        }
-                        Text(
-                            text = supabaseError ?: "",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { viewModel.retrySupabaseLoad() },
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("supabase_retry_button")
-                            ) {
-                                Text("Retry", fontSize = 12.sp)
-                            }
-                            OutlinedButton(
-                                onClick = { viewModel.switchDatabaseMode(DatabaseMode.LOCAL) },
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("supabase_switch_local_button")
-                            ) {
-                                Text("Switch to Local", fontSize = 12.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { viewModel.retrySupabaseLoad() },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("supabase_retry_button")
+                                ) {
+                                    Text("Retry", fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { viewModel.switchDatabaseMode(DatabaseMode.LOCAL) },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("supabase_switch_local_button")
+                                ) {
+                                    Text("Switch to Local", fontSize = 12.sp)
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            if (logs.isEmpty()) {
-                Box(
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = { viewModel.refreshLogs(manual = true) },
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag("logs_pull_to_refresh")
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        val isSupabaseOffline = databaseMode == DatabaseMode.SUPABASE && !supabaseError.isNullOrBlank()
-                        Surface(
-                            modifier = Modifier.size(64.dp),
-                            shape = CircleShape,
-                            color = if (isSupabaseOffline) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSupabaseOffline) MaterialTheme.colorScheme.error.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outline
-                            )
+                    if (logs.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(32.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isSupabaseOffline) Icons.Default.CloudOff else Icons.Default.FilterListOff,
-                                    contentDescription = null,
-                                    tint = if (isSupabaseOffline) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(28.dp)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                val isSupabaseOffline = databaseMode == DatabaseMode.SUPABASE && !supabaseError.isNullOrBlank()
+                                Surface(
+                                    modifier = Modifier.size(64.dp),
+                                    shape = CircleShape,
+                                    color = if (isSupabaseOffline) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSupabaseOffline) MaterialTheme.colorScheme.error.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outline
+                                    )
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isSupabaseOffline) Icons.Default.CloudOff else Icons.Default.FilterListOff,
+                                            contentDescription = null,
+                                            tint = if (isSupabaseOffline) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = when {
+                                        isSupabaseOffline -> "Cannot load logs from Supabase"
+                                        searchQuery.isNotEmpty() || selectedTagId.isNotEmpty() || selectedCategoryId.isNotEmpty() ->
+                                            "No matching logs found"
+                                        else -> "No logs in this database yet"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 15.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = when {
+                                        isSupabaseOffline -> supabaseError ?: "Check your internet connection and try again."
+                                        searchQuery.isNotEmpty() || selectedTagId.isNotEmpty() || selectedCategoryId.isNotEmpty() ->
+                                            "Try resetting your search query, tag, or category filters"
+                                        else -> "Tap the + button below or pull down to refresh"
+                                    },
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = when {
-                                isSupabaseOffline -> "Cannot load logs from Supabase"
-                                searchQuery.isNotEmpty() || selectedTagId.isNotEmpty() || selectedCategoryId.isNotEmpty() ->
-                                    "No matching logs found"
-                                else -> "No logs in this database yet"
-                            },
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 15.sp,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = when {
-                                isSupabaseOffline -> supabaseError ?: "Check your internet connection and try again."
-                                searchQuery.isNotEmpty() || selectedTagId.isNotEmpty() || selectedCategoryId.isNotEmpty() ->
-                                    "Try resetting your search query, tag, or category filters"
-                                else -> "Tap the + button below or send logs via the web server"
-                            },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 80.dp)
-                ) {
-                    items(logs, key = { it.log.id }) { logWithCat ->
-                        LogItem(
-                            logWithCat = logWithCat,
-                            onLogClick = { onLogClick(logWithCat) },
-                            onPinClick = { viewModel.togglePin(logWithCat.log.id) },
-                            onTagClick = { tagId ->
-                                viewModel.onTagSelected(if (selectedTagId == tagId) "" else tagId)
-                            },
-                            onEditClick = { onLogClick(logWithCat) },
-                            onDeleteClick = { logToDelete = logWithCat.log },
-                            onDownloadClick = { path ->
-                                val file = File(path)
-                                if (file.exists()) {
-                                    try {
-                                        val name = file.name
-                                        val originalName = try {
-                                            val parts = name.split("_")
-                                            if (parts.size >= 3) {
-                                                name.substringAfter(parts[1] + "_")
-                                            } else name
-                                        } catch (e: Exception) { name }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 88.dp)
+                        ) {
+                            items(logs, key = { it.log.id }) { logWithCat ->
+                                LogItem(
+                                    logWithCat = logWithCat,
+                                    onLogClick = { onLogClick(logWithCat) },
+                                    onPinClick = { viewModel.togglePin(logWithCat.log.id) },
+                                    onTagClick = { tagId ->
+                                        viewModel.onTagSelected(if (selectedTagId == tagId) "" else tagId)
+                                    },
+                                    onEditClick = { onLogClick(logWithCat) },
+                                    onCopyClick = { viewModel.showToast("Log copied") },
+                                    onDeleteClick = { logToDelete = logWithCat.log },
+                                    onDownloadClick = { path ->
+                                        val file = File(path)
+                                        if (file.exists()) {
+                                            try {
+                                                val name = file.name
+                                                val originalName = try {
+                                                    val parts = name.split("_")
+                                                    if (parts.size >= 3) {
+                                                        name.substringAfter(parts[1] + "_")
+                                                    } else name
+                                                } catch (e: Exception) { name }
 
-                                        val resolver = context.contentResolver
-                                        val contentValues = ContentValues().apply {
-                                            put(MediaStore.MediaColumns.DISPLAY_NAME, originalName)
-                                            put(MediaStore.MediaColumns.MIME_TYPE, resolver.getType(android.net.Uri.fromFile(file)) ?: "application/octet-stream")
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                                                val resolver = context.contentResolver
+                                                val contentValues = ContentValues().apply {
+                                                    put(MediaStore.MediaColumns.DISPLAY_NAME, originalName)
+                                                    put(MediaStore.MediaColumns.MIME_TYPE, resolver.getType(android.net.Uri.fromFile(file)) ?: "application/octet-stream")
+                                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                                                    }
+                                                }
+                                                val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                                    resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
+                                                } else {
+                                                    val downloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                                                    val destFile = File(downloadDir, originalName)
+                                                    file.inputStream().use { input -> destFile.outputStream().use { output -> input.copyTo(output) } }
+                                                    null
+                                                }
+
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri != null) {
+                                                    resolver.openOutputStream(uri)?.use { output ->
+                                                        file.inputStream().use { input -> input.copyTo(output) }
+                                                    }
+                                                }
+                                                viewModel.showToast("Saved $originalName")
+                                            } catch (e: Exception) {
+                                                viewModel.showToast("Download failed: ${e.message}", isError = true)
                                             }
                                         }
-                                        val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                            resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
-                                        } else {
-                                            val downloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                                            val destFile = File(downloadDir, originalName)
-                                            file.inputStream().use { input -> destFile.outputStream().use { output -> input.copyTo(output) } }
-                                            null
-                                        }
-
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri != null) {
-                                            resolver.openOutputStream(uri)?.use { output ->
-                                                file.inputStream().use { input -> input.copyTo(output) }
-                                            }
-                                        }
-                                        Toast.makeText(context, "Saved as $originalName to Downloads", Toast.LENGTH_SHORT).show()
-                                    } catch (e: Exception) {
-                                        Toast.makeText(context, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
                                     }
-                                }
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), thickness = 0.5.dp)
                             }
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), thickness = 0.5.dp)
+                        }
                     }
                 }
             }
+
+            AnimatedVisibility(
+                visible = toastState != null,
+                enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
+                exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 88.dp)
+            ) {
+                toastState?.let { toast ->
+                    FloatingToastPill(
+                        toast = toast,
+                        onDismiss = { viewModel.dismissToast() }
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun FloatingToastPill(
+    toast: UiToast,
+    onDismiss: () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val bgColor = when {
+        toast.isError && isDark -> Color(0xFF261217)
+        toast.isError -> Color(0xFFFEF2F2)
+        isDark -> Color(0xFF10201A)
+        else -> Color(0xFFECFDF5)
+    }
+    val borderColor = when {
+        toast.isError && isDark -> Color(0xFFEF4444).copy(alpha = 0.5f)
+        toast.isError -> Color(0xFFDC2626).copy(alpha = 0.45f)
+        isDark -> Color(0xFF10B981).copy(alpha = 0.45f)
+        else -> Color(0xFF059669).copy(alpha = 0.45f)
+    }
+    val textColor = when {
+        toast.isError && isDark -> Color(0xFFFCA5A5)
+        toast.isError -> Color(0xFF991B1B)
+        isDark -> Color(0xFFA7F3D0)
+        else -> Color(0xFF065F46)
+    }
+
+    Surface(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(8.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = 6.dp,
+        modifier = Modifier.testTag("floating_toast_pill")
+    ) {
+        Text(
+            text = toast.message,
+            color = textColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+        )
     }
 }
 
@@ -1201,6 +1295,7 @@ fun LogItem(
     onPinClick: () -> Unit,
     onTagClick: (String) -> Unit,
     onEditClick: () -> Unit,
+    onCopyClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onDownloadClick: (String) -> Unit
 ) {
@@ -1222,7 +1317,7 @@ fun LogItem(
                     val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     val clip = android.content.ClipData.newPlainText("Log Message", log.message)
                     clipboard.setPrimaryClip(clip)
-                    Toast.makeText(context, "Log copied to clipboard", Toast.LENGTH_SHORT).show()
+                    onCopyClick()
                 }
             )
             .testTag("log_item_${log.id}"),
@@ -1328,7 +1423,7 @@ fun LogItem(
                                     val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                                     val clip = android.content.ClipData.newPlainText("Log Message", log.message)
                                     clipboard.setPrimaryClip(clip)
-                                    Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                    onCopyClick()
                                     menuExpanded = false
                                 }
                             )

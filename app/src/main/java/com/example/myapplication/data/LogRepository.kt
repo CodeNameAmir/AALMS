@@ -39,6 +39,18 @@ class LogRepository(
         supabaseLogService.triggerRefresh()
     }
 
+    suspend fun refreshSupabaseNow(userId: String, forceEmit: Boolean = true): String? {
+        return supabaseLogService.refreshWorkspaceNow(userId, forceEmit = forceEmit)
+    }
+
+    fun reportSupabaseOffline(message: String = "No internet connection. Cannot reach Supabase server.") {
+        supabaseLogService.reportOffline(message)
+    }
+
+    fun formatSupabaseError(e: Exception, contextHint: String = "rpc"): String {
+        return supabaseLogService.formatSupabaseError(e, contextHint)
+    }
+
     fun getAllCategories(userId: String): Flow<List<Category>> {
         return userManager.databaseMode.flatMapLatest { mode ->
             if (mode == DatabaseMode.SUPABASE) {

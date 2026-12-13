@@ -247,6 +247,16 @@ class SupabaseLogService {
         refreshSignal.tryEmit(Unit)
     }
 
+    suspend fun refreshWorkspaceNow(userId: String, forceEmit: Boolean = true): String? {
+        val previousSnapshot = cachedWorkspace?.snapshot
+        val fetched = fetchWorkspaceSnapshotInternal(userId, forceRefresh = true, throwOnError = false)
+            ?: return _workspaceError.value ?: "Cannot reach Supabase server."
+        if (forceEmit || previousSnapshot != fetched) {
+            refreshSignal.tryEmit(Unit)
+        }
+        return null
+    }
+
     fun setSessionToken(token: String?) {
         val clean = token?.takeIf { it.isNotBlank() }
         if (sessionToken != clean) {

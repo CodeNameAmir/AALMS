@@ -17,9 +17,17 @@ import com.example.myapplication.data.supabase.SupabaseConnectionStatus
 import com.example.myapplication.util.ImportExportUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+data class UiToast(
+    val message: String,
+    val isError: Boolean = false,
+    val id: Long = System.nanoTime()
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LogViewModel(
@@ -124,6 +132,39 @@ class LogViewModel(
     private val _databaseSwitchError = MutableStateFlow<String?>(null)
     val databaseSwitchError: StateFlow<String?> = _databaseSwitchError.asStateFlow()
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val _toastState = MutableStateFlow<UiToast?>(null)
+    val toastState: StateFlow<UiToast?> = _toastState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            combine(_userId, databaseMode) { uid, mode -> uid to mode }
+                .distinctUntilChanged()
+                .collectLatest { (uid, mode) ->
+                    if (!uid.isNullOrBlank() && mode == DatabaseMode.SUPABASE) {
+                        while (isActive) {
+                            delay(5_000L)
+                            if (repository.isInternetAvailable()) {
+                                repository.refreshSupabaseNow(uid, forceEmit = false)
+                            } else {
+                                repository.reportSupabaseOffline()
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    fun showToast(message: String, isError: Boolean = false) {
+        _toastState.value = UiToast(message = message, isError = isError)
+    }
+
+    fun dismissToast() {
+        _toastState.value = null
+    }
+
     val currentUsername: StateFlow<String?> = userManager.currentUsername.stateIn(
         viewModelScope, SharingStarted.Eagerly, null
     )
@@ -189,10 +230,30 @@ class LogViewModel(
     }
 
     fun retrySupabaseLoad() {
+        refreshLogs(manual = true)
+    }
+
+    fun refreshLogs(manual: Boolean = true) {
         viewModelScope.launch {
-            val status = repository.testSupabaseConnection()
-            if (status is SupabaseConnectionStatus.Connected) {
-                repository.refreshSupabaseWorkspace()
+            val uid = _userId.value ?: return@launch
+            if (manual) _isRefreshing.value = true
+            try {
+                if (databaseMode.value == DatabaseMode.SUPABASE) {
+                    if (!repository.isInternetAvailable()) {
+                        val msg = "No internet connection. Cannot reach Supabase server."
+                        repository.reportSupabaseOffline(msg)
+                        if (manual) showToast(msg, isError = true)
+                    } else {
+                        val err = repository.refreshSupabaseNow(uid, forceEmit = manual)
+                        if (err != null && manual) {
+                            showToast(err, isError = true)
+                        }
+                    }
+                } else if (manual) {
+                    delay(250L)
+                }
+            } finally {
+                if (manual) _isRefreshing.value = false
             }
         }
     }
@@ -283,42 +344,81 @@ class LogViewModel(
     }
 
     fun insertLog(log: LogEntry, tagIds: List<String> = emptyList()) = viewModelScope.launch {
-        repository.insertLog(log, tagIds)
+        try {
+            repository.insertLog(log, tagIds)
+            showToast("Log added")
+        } catch (e: Exception) {
+            showToast(repository.formatSupabaseError(e, "lb_create_log"), isError = true)
+        }
     }
 
     fun updateLog(log: LogEntry, tagIds: List<String>? = null) = viewModelScope.launch {
-        repository.updateLog(log, tagIds)
+        try {
+            repository.updateLog(log, tagIds)
+            showToast("Log updated")
+        } catch (e: Exception) {
+            showToast(repository.formatSupabaseError(e, "lb_update_log"), isError = true)
+        }
     }
 
     fun deleteLog(log: LogEntry) = viewModelScope.launch {
-        repository.deleteLog(log)
+        try {
+            repository.deleteLog(log)
+            showToast("Log deleted")
+        } catch (e: Exception) {
+            showToast(repository.formatSupabaseError(e, "lb_delete_log"), isError = true)
+        }
     }
 
     fun togglePin(id: String) = viewModelScope.launch {
-        repository.togglePin(id)
+        try {
+            repository.togglePin(id)
+        } catch (e: Exception) {
+            showToast(repository.formatSupabaseError(e, "lb_toggle_pin"), isError = true)
+        }
     }
 
     fun insertCategory(category: Category) = viewModelScope.launch {
         val uid = _userId.value ?: return@launch
-        repository.insertCategory(category.copy(userId = uid))
+        try {
+            repository.insertCategory(category.copy(userId = uid))
+            showToast("Category added")
+        } catch (e: Exception) {
+            showToast(repository.formatSupabaseError(e, "lb_create_category"), isError = true)
+        }
     }
 
     fun deleteCategory(category: Category) = viewModelScope.launch {
-        repository.deleteCategory(category)
+        try {
+            repository.deleteCategory(category)
+            showToast("Category deleted")
+        } catch (e: Exception) {
+            showToast(repository.formatSupabaseError(e, "lb_delete_category"), isError = true)
+        }
     }
 
     fun insertTag(tag: Tag, onCreated: (String) -> Unit = {}) = viewModelScope.launch {
         val uid = _userId.value ?: return@launch
-        val id = repository.insertTag(tag.copy(userId = uid))
-        withContext(Dispatchers.Main) {
-            onCreated(id)
+        try {
+            val id = repository.insertTag(tag.copy(userId = uid))
+            withContext(Dispatchers.Main) {
+                onCreated(id)
+            }
+            showToast("Tag added")
+        } catch (e: Exception) {
+            showToast(repository.formatSupabaseError(e, "lb_create_or_get_tag"), isError = true)
         }
     }
 
     fun deleteTag(tag: Tag) = viewModelScope.launch {
-        repository.deleteTag(tag)
-        if (_selectedTagId.value == tag.id) {
-            _selectedTagId.value = ""
+        try {
+            repository.deleteTag(tag)
+            if (_selectedTagId.value == tag.id) {
+                _selectedTagId.value = ""
+            }
+            showToast("Tag deleted")
+        } catch (e: Exception) {
+            showToast(repository.formatSupabaseError(e, "lb_delete_tag"), isError = true)
         }
     }
 
