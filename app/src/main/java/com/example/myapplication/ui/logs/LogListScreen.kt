@@ -18,6 +18,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -46,9 +47,11 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.myapplication.R
 import com.example.myapplication.data.LogWithCategory
 import com.example.myapplication.data.model.Category
 import com.example.myapplication.data.model.DatabaseMode
@@ -81,7 +85,8 @@ fun LogListScreen(
     viewModel: LogViewModel,
     onToolsClick: () -> Unit
 ) {
-    val logs by viewModel.filteredLogs.collectAsState()
+    val logsUiState by viewModel.logsUiState.collectAsState()
+    val logs = (logsUiState as? LogsUiState.Ready)?.logs ?: emptyList()
     val categories by viewModel.allCategories.collectAsState()
     val tags by viewModel.allTags.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
@@ -94,6 +99,7 @@ fun LogListScreen(
     val databaseMode by viewModel.databaseMode.collectAsState()
     val supabaseError by viewModel.supabaseError.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
+    val isLoadingLogs = logsUiState is LogsUiState.Loading || (isRefreshing && logs.isEmpty())
     val toastState by viewModel.toastState.collectAsState()
     val mustChangePassword by viewModel.mustChangePassword.collectAsState()
 
@@ -233,7 +239,7 @@ fun LogListScreen(
                     onClearFilters = viewModel::clearFilters
                 )
 
-                if (databaseMode == DatabaseMode.SUPABASE && !supabaseError.isNullOrBlank()) {
+                if (databaseMode == DatabaseMode.SUPABASE && !supabaseError.isNullOrBlank() && !isLoadingLogs) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = RoundedCornerShape(12.dp),
@@ -290,14 +296,16 @@ fun LogListScreen(
                 }
 
                 PullToRefreshBox(
-                    isRefreshing = isRefreshing,
+                    isRefreshing = isRefreshing && !isLoadingLogs,
                     onRefresh = { viewModel.refreshLogs(manual = true) },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .testTag("logs_pull_to_refresh")
                 ) {
-                    if (logs.isEmpty()) {
+                    if (isLoadingLogs) {
+                        LogsLoadingState()
+                    } else if (logs.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -424,6 +432,137 @@ fun LogListScreen(
 }
 
 @Composable
+private fun LogsLoadingState() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 20.dp)
+            .testTag("logs_loading_state"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(26.dp),
+                        strokeWidth = 2.5.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Text(
+                    text = "Loading logs...",
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 16.sp,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Please wait while your logs are fetched from the database.",
+                    fontFamily = GeistFontFamily,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        // Calm structural preview placeholders below the loading card
+        repeat(2) { index ->
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (index == 0) 0.72f else 0.42f),
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (index == 0) 0.75f else 0.45f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(74.dp)
+                                    .height(22.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .height(22.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.75f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.85f)
+                                    .height(12.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(if (index == 0) 0.58f else 0.42f)
+                                    .height(12.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ObsidianFeedHeader(
     isServerRunning: Boolean,
     activeServerPort: Int,
@@ -471,26 +610,17 @@ private fun ObsidianFeedHeader(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Surface(
-                            modifier = Modifier.size(32.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Terminal,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_logbook_mark_dark),
+                            contentDescription = "Logbook logo",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(30.dp)
+                        )
                         Text(
-                            text = "Log Server",
+                            text = "Logbook",
                             fontFamily = SpaceGroteskFontFamily,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp,
+                            fontSize = 17.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }

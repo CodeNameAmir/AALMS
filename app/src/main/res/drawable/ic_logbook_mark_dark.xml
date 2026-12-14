@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Dark Obsidian notebook body -->
+    <path
+        android:fillColor="#1A202C"
+        android:pathData="M14.5,4.5H36.5A4.5,4.5 0 0,1 41,9V39A4.5,4.5 0 0,1 36.5,43.5H14.5A4.5,4.5 0 0,1 10,39V9A4.5,4.5 0 0,1 14.5,4.5Z" />
+    <!-- Left spine strip -->
+    <path
+        android:fillColor="#252E3F"
+        android:pathData="M14.5,5.5H16.5V42.5H14.5A3.5,3.5 0 0,1 11,39V9A3.5,3.5 0 0,1 14.5,5.5Z" />
+    <!-- Spine divider line -->
+    <path
+        android:fillColor="#475569"
+        android:pathData="M16.2,5.5H17V42.5H16.2Z" />
+    <!-- Crisp slate notebook frame so it stands out cleanly on dark backgrounds -->
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M14.5,3.6H36.5C39.48,3.6 41.9,6.02 41.9,9V39C41.9,41.98 39.48,44.4 36.5,44.4H14.5C11.52,44.4 9.1,41.98 9.1,39V9C9.1,6.02 11.52,3.6 14.5,3.6ZM14.5,5.6C12.62,5.6 11.1,7.12 11.1,9V39C11.1,40.88 12.62,42.4 14.5,42.4H36.5C38.38,42.4 39.9,40.88 39.9,39V9C39.9,7.12 38.38,5.6 36.5,5.6H14.5Z" />
+    <!-- 4 Spine rings -->
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M6.8,10.2H13.6A1.1,1.1 0 0,1 13.6,12.4H6.8A1.1,1.1 0 0,1 6.8,10.2ZM6.8,17.2H13.6A1.1,1.1 0 0,1 13.6,19.4H6.8A1.1,1.1 0 0,1 6.8,17.2ZM6.8,28.6H13.6A1.1,1.1 0 0,1 13.6,30.8H6.8A1.1,1.1 0 0,1 6.8,28.6ZM6.8,35.6H13.6A1.1,1.1 0 0,1 13.6,37.8H6.8A1.1,1.1 0 0,1 6.8,35.6Z" />
+    <!-- Blue + button -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M32.4,8H36.6A1.6,1.6 0 0,1 38.2,9.6V13.8A1.6,1.6 0 0,1 36.6,15.4H32.4A1.6,1.6 0 0,1 30.8,13.8V9.6A1.6,1.6 0 0,1 32.4,8Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34.0,9.8H35.0V13.6H34.0ZM32.6,11.2H36.4V12.2H32.6Z" />
+    <!-- Row 1: Blue category dot, bright ink bar, tag pill -->
+    <path
+        android:fillColor="#3B82F6"
+        android:pathData="M20.6,17.8A1.8,1.8 0 1,0 20.6,21.4A1.8,1.8 0 1,0 20.6,17.8Z" />
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M24.8,18.6H36.4A1.0,1.0 0 0,1 36.4,20.6H24.8A1.0,1.0 0 0,1 24.8,18.6Z" />
+    <path
+        android:fillColor="#475569"
+        android:pathData="M25.6,22.2H32.4A1.1,1.1 0 0,1 33.5,23.3A1.1,1.1 0 0,1 32.4,24.4H25.6L24.5,23.3Z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M26.0,22.9A0.45,0.45 0 1,0 26.0,23.8A0.45,0.45 0 1,0 26.0,22.9Z" />
+    <!-- Row 2: Emerald category dot, bright ink bar, two tag pills -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M20.6,25.4A1.8,1.8 0 1,0 20.6,29.0A1.8,1.8 0 1,0 20.6,25.4Z" />
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M24.8,26.2H36.4A1.0,1.0 0 0,1 36.4,28.2H24.8A1.0,1.0 0 0,1 24.8,26.2Z" />
+    <path
+        android:fillColor="#475569"
+        android:pathData="M25.6,29.8H29.8A1.0,1.0 0 0,1 30.8,30.8V31.0A1.0,1.0 0 0,1 29.8,32.0H25.6L24.5,30.9Z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M26.0,30.5A0.45,0.45 0 1,0 26.0,31.4A0.45,0.45 0 1,0 26.0,30.5Z" />
+    <path
+        android:fillColor="#475569"
+        android:pathData="M32.6,29.8H36.0A1.0,1.0 0 0,1 37.0,30.8V31.0A1.0,1.0 0 0,1 36.0,32.0H32.6L31.6,30.9Z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M33.0,30.5A0.45,0.45 0 1,0 33.0,31.4A0.45,0.45 0 1,0 33.0,30.5Z" />
+    <!-- Row 3: Violet category dot, bright ink bar, tag pill -->
+    <path
+        android:fillColor="#8B5CF6"
+        android:pathData="M20.6,33.0A1.8,1.8 0 1,0 20.6,36.6A1.8,1.8 0 1,0 20.6,33.0Z" />
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M24.8,33.8H36.4A1.0,1.0 0 0,1 36.4,35.8H24.8A1.0,1.0 0 0,1 24.8,33.8Z" />
+    <path
+        android:fillColor="#475569"
+        android:pathData="M25.6,37.4H32.4A1.1,1.1 0 0,1 33.5,38.5A1.1,1.1 0 0,1 32.4,39.6H25.6L24.5,38.5Z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M26.0,38.1A0.45,0.45 0 1,0 26.0,39.0A0.45,0.45 0 1,0 26.0,38.1Z" />
+</vector>

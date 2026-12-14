@@ -28,6 +28,11 @@ data class UiToast(
     val id: Long = System.nanoTime()
 )
 
+sealed interface LogsUiState {
+    data object Loading : LogsUiState
+    data class Ready(val logs: List<LogWithCategory>) : LogsUiState
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class LogViewModel(
     private val repository: LogRepository,
@@ -52,6 +57,9 @@ class LogViewModel(
     private val _filterHasFile = MutableStateFlow(false)
     val filterHasFile: StateFlow<Boolean> = _filterHasFile
 
+    @Volatile
+    private var loadedSourceKey: Pair<String, DatabaseMode>? = null
+
     val allCategories: StateFlow<List<Category>> = _userId.flatMapLatest { id ->
         if (!id.isNullOrBlank()) repository.getAllCategories(id) else flowOf(emptyList())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -60,31 +68,56 @@ class LogViewModel(
         if (!id.isNullOrBlank()) repository.getAllTags(id) else flowOf(emptyList())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val filteredLogs: StateFlow<List<LogWithCategory>> = combine(
-        _userId, _searchQuery, _selectedTagId, _selectedCategoryId, _filterPinned, _filterHasFile
+    val logsUiState: StateFlow<LogsUiState> = combine(
+        userManager.loggedInUserId,
+        userManager.databaseMode,
+        _searchQuery,
+        _selectedTagId,
+        _selectedCategoryId,
+        _filterPinned,
+        _filterHasFile
     ) { args: Array<Any?> ->
         val id = args[0] as? String
-        val query = args[1] as String
-        val tagId = args[2] as String
-        val categoryId = args[3] as String
-        val pinned = args[4] as Boolean
-        val hasFile = args[5] as Boolean
+        val mode = args[1] as DatabaseMode
+        val query = args[2] as String
+        val tagId = args[3] as String
+        val categoryId = args[4] as String
+        val pinned = args[5] as Boolean
+        val hasFile = args[6] as Boolean
 
-        if (id.isNullOrBlank()) null else FilterData(id, query, tagId, categoryId, pinned, hasFile)
+        if (id.isNullOrBlank()) null else FilterData(id, mode, query, tagId, categoryId, pinned, hasFile)
     }.flatMapLatest { data ->
-        if (data == null) flowOf(emptyList())
-        else repository.getFilteredLogs(
-            userId = data.userId,
-            search = data.query,
-            tagId = data.tagId,
-            categoryId = data.categoryId,
-            pinned = data.pinned,
-            hasFile = data.hasFile
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        if (data == null) {
+            flowOf(LogsUiState.Loading)
+        } else {
+            val sourceKey = data.userId to data.mode
+            val sourceFlow = repository.getFilteredLogsForMode(
+                mode = data.mode,
+                userId = data.userId,
+                search = data.query,
+                tagId = data.tagId,
+                categoryId = data.categoryId,
+                pinned = data.pinned,
+                hasFile = data.hasFile
+            ).map<List<LogWithCategory>, LogsUiState> { list ->
+                loadedSourceKey = sourceKey
+                LogsUiState.Ready(list)
+            }
+            if (loadedSourceKey != sourceKey) {
+                sourceFlow.onStart { emit(LogsUiState.Loading) }
+            } else {
+                sourceFlow
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LogsUiState.Loading)
+
+    val filteredLogs: StateFlow<List<LogWithCategory>> = logsUiState
+        .map { state -> (state as? LogsUiState.Ready)?.logs ?: emptyList() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private data class FilterData(
         val userId: String,
+        val mode: DatabaseMode,
         val query: String,
         val tagId: String,
         val categoryId: String,
@@ -476,6 +509,7 @@ class LogViewModel(
     }
 
     fun logout() = viewModelScope.launch {
+        loadedSourceKey = null
         userManager.logout()
     }
 

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Logbook outer notebook frame (centered inside [32..76] safe zone) -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M41,30h29c2.76,0 5,2.24 5,5v38c0,2.76 -2.24,5 -5,5H41c-2.76,0 -5,-2.24 -5,-5V35c0,-2.76 2.24,-5 5,-5zM41,33.2c-1,0 -1.8,0.8 -1.8,1.8v38c0,1 0.8,1.8 1.8,1.8h29c1,0 1.8,-0.8 1.8,-1.8V35c0,-1 -0.8,-1.8 -1.8,-1.8H41z" />
+    <!-- Spine rings -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M32.5,39.5h8a1.4,1.4 0 0,1 0,2.8h-8a1.4,1.4 0 0,1 0,-2.8zM32.5,46.5h8a1.4,1.4 0 0,1 0,2.8h-8a1.4,1.4 0 0,1 0,-2.8zM32.5,58.7h8a1.4,1.4 0 0,1 0,2.8h-8a1.4,1.4 0 0,1 0,-2.8zM32.5,65.7h8a1.4,1.4 0 0,1 0,2.8h-8a1.4,1.4 0 0,1 0,-2.8z" />
+    <!-- Plus badge & log lines -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M62,36h5.5a1.5,1.5 0 0,1 1.5,1.5v5.5a1.5,1.5 0 0,1 -1.5,1.5H62a1.5,1.5 0 0,1 -1.5,-1.5V37.5A1.5,1.5 0 0,1 62,36zM44.5,48.5a1.8,1.8 0 1,0 0,3.6a1.8,1.8 0 1,0 0,-3.6zM49,49.1h17.5a1.2,1.2 0 0,1 0,2.4H49a1.2,1.2 0 0,1 0,-2.4zM44.5,56.5a1.8,1.8 0 1,0 0,3.6a1.8,1.8 0 1,0 0,-3.6zM49,57.1h17.5a1.2,1.2 0 0,1 0,2.4H49a1.2,1.2 0 0,1 0,-2.4zM44.5,64.5a1.8,1.8 0 1,0 0,3.6a1.8,1.8 0 1,0 0,-3.6zM49,65.1h14a1.2,1.2 0 0,1 0,2.4H49a1.2,1.2 0 0,1 0,-2.4z" />
+</vector>

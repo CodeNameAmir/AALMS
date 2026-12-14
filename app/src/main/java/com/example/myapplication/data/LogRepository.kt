@@ -122,13 +122,17 @@ class LogRepository(
         endDate: Long = 0
     ): Flow<List<LogWithCategory>> {
         return userManager.databaseMode.flatMapLatest { mode ->
-            if (mode == DatabaseMode.SUPABASE) {
-                supabaseLogService.getFilteredLogs(
-                    userId, search, tagId, categoryId, pinned, hasFile, startDate, endDate
-                )
-            } else {
-                logDao.getFilteredLogs(userId, search, tagId, categoryId, pinned, hasFile, startDate, endDate)
-            }
+            getFilteredLogsForMode(
+                userId = userId,
+                mode = mode,
+                search = search,
+                tagId = tagId,
+                categoryId = categoryId,
+                pinned = pinned,
+                hasFile = hasFile,
+                startDate = startDate,
+                endDate = endDate
+            )
         }
     }
 

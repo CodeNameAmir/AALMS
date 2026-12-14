@@ -4,6 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Logbook — Structured Log Manager</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="alternate icon" type="image/png" href="/static/logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -24,6 +26,13 @@
       --danger-bg: rgba(239, 68, 68, 0.1);
       --btn-ghost: #15181e;
       --btn-ghost-hover: #212630;
+      --logo-bg: #1a202c;
+      --logo-spine: #252e3f;
+      --logo-divider: #475569;
+      --logo-stroke: #cbd5e1;
+      --logo-bar: #e2e8f0;
+      --logo-tag: #475569;
+      --logo-hole: #94a3b8;
     }
     :root[data-theme="midnight"] {
       --bg: #090e1a;
@@ -58,6 +67,13 @@
       --danger-bg: rgba(220, 38, 38, 0.08);
       --btn-ghost: #ffffff;
       --btn-ghost-hover: #e7e5e4;
+      --logo-bg: #ffffff;
+      --logo-spine: #e2e8f0;
+      --logo-divider: #cbd5e1;
+      --logo-stroke: #0f172a;
+      --logo-bar: #0f172a;
+      --logo-tag: #cbd5e1;
+      --logo-hole: #ffffff;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -82,9 +98,25 @@
       justify-content: space-between;
     }
     .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
       font-weight: 700;
       font-size: 1.05rem;
       letter-spacing: -0.01em;
+    }
+    .card-title-row {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      margin-bottom: 6px;
+    }
+    .card-title-row h1 {
+      margin-bottom: 0;
+    }
+    .logbook-mark {
+      flex-shrink: 0;
+      display: block;
     }
     .topbar-actions {
       display: flex;
@@ -267,7 +299,31 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand" data-i18n="brand">Logbook</div>
+    <div class="brand">
+      <svg class="logbook-mark" width="28" height="28" viewBox="0 0 48 48" aria-hidden="true">
+        <rect x="10" y="4.5" width="31" height="39" rx="4.5" fill="var(--logo-bg)"/>
+        <path d="M14.5 5.5H16.5V42.5H14.5A3.5 3.5 0 0 1 11 39V9A3.5 3.5 0 0 1 14.5 5.5Z" fill="var(--logo-spine)"/>
+        <rect x="16.2" y="5.5" width="0.8" height="37" fill="var(--logo-divider)"/>
+        <rect x="10" y="4.5" width="31" height="39" rx="4.5" fill="none" stroke="var(--logo-stroke)" stroke-width="2.1"/>
+        <rect x="6.5" y="10.2" width="7.2" height="2.2" rx="1.1" fill="var(--logo-stroke)"/>
+        <rect x="6.5" y="17.2" width="7.2" height="2.2" rx="1.1" fill="var(--logo-stroke)"/>
+        <rect x="6.5" y="28.6" width="7.2" height="2.2" rx="1.1" fill="var(--logo-stroke)"/>
+        <rect x="6.5" y="35.6" width="7.2" height="2.2" rx="1.1" fill="var(--logo-stroke)"/>
+        <rect x="30.8" y="8" width="7.4" height="7.4" rx="1.6" fill="#2563EB"/>
+        <path d="M34.5 9.8V13.6M32.6 11.7H36.4" stroke="#FFFFFF" stroke-width="1.25" stroke-linecap="round"/>
+        <circle cx="20.6" cy="19.6" r="1.8" fill="#3B82F6"/>
+        <rect x="24.5" y="18.6" width="12.2" height="2" rx="1" fill="var(--logo-bar)"/>
+        <path d="M25.6 22.2H32.4A1.1 1.1 0 0 1 33.5 23.3A1.1 1.1 0 0 1 32.4 24.4H25.6L24.5 23.3Z" fill="var(--logo-tag)"/>
+        <circle cx="20.6" cy="27.2" r="1.8" fill="#10B981"/>
+        <rect x="24.5" y="26.2" width="12.2" height="2" rx="1" fill="var(--logo-bar)"/>
+        <path d="M25.6 29.8H29.8A1 1 0 0 1 30.8 30.8V31A1 1 0 0 1 29.8 32H25.6L24.5 30.9Z" fill="var(--logo-tag)"/>
+        <path d="M32.6 29.8H36A1 1 0 0 1 37 30.8V31A1 1 0 0 1 36 32H32.6L31.6 30.9Z" fill="var(--logo-tag)"/>
+        <circle cx="20.6" cy="34.8" r="1.8" fill="#8B5CF6"/>
+        <rect x="24.5" y="33.8" width="12.2" height="2" rx="1" fill="var(--logo-bar)"/>
+        <path d="M25.6 37.4H32.4A1.1 1.1 0 0 1 33.5 38.5A1.1 1.1 0 0 1 32.4 39.6H25.6L24.5 38.5Z" fill="var(--logo-tag)"/>
+      </svg>
+      <span data-i18n="brand">Logbook</span>
+    </div>
     <div class="topbar-actions">
       <button type="button" class="pill-btn" id="langBtn" onclick="toggleLang()">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
@@ -282,7 +338,31 @@
 
   <main class="center-wrap">
     <div class="card">
-      <h1 data-i18n="title">Sign in to Logbook</h1>
+      <div class="card-title-row">
+        <svg class="logbook-mark" width="34" height="34" viewBox="0 0 48 48" aria-hidden="true">
+          <rect x="10" y="4.5" width="31" height="39" rx="4.5" fill="var(--logo-bg)"/>
+          <path d="M14.5 5.5H16.5V42.5H14.5A3.5 3.5 0 0 1 11 39V9A3.5 3.5 0 0 1 14.5 5.5Z" fill="var(--logo-spine)"/>
+          <rect x="16.2" y="5.5" width="0.8" height="37" fill="var(--logo-divider)"/>
+          <rect x="10" y="4.5" width="31" height="39" rx="4.5" fill="none" stroke="var(--logo-stroke)" stroke-width="2.1"/>
+          <rect x="6.5" y="10.2" width="7.2" height="2.2" rx="1.1" fill="var(--logo-stroke)"/>
+          <rect x="6.5" y="17.2" width="7.2" height="2.2" rx="1.1" fill="var(--logo-stroke)"/>
+          <rect x="6.5" y="28.6" width="7.2" height="2.2" rx="1.1" fill="var(--logo-stroke)"/>
+          <rect x="6.5" y="35.6" width="7.2" height="2.2" rx="1.1" fill="var(--logo-stroke)"/>
+          <rect x="30.8" y="8" width="7.4" height="7.4" rx="1.6" fill="#2563EB"/>
+          <path d="M34.5 9.8V13.6M32.6 11.7H36.4" stroke="#FFFFFF" stroke-width="1.25" stroke-linecap="round"/>
+          <circle cx="20.6" cy="19.6" r="1.8" fill="#3B82F6"/>
+          <rect x="24.5" y="18.6" width="12.2" height="2" rx="1" fill="var(--logo-bar)"/>
+          <path d="M25.6 22.2H32.4A1.1 1.1 0 0 1 33.5 23.3A1.1 1.1 0 0 1 32.4 24.4H25.6L24.5 23.3Z" fill="var(--logo-tag)"/>
+          <circle cx="20.6" cy="27.2" r="1.8" fill="#10B981"/>
+          <rect x="24.5" y="26.2" width="12.2" height="2" rx="1" fill="var(--logo-bar)"/>
+          <path d="M25.6 29.8H29.8A1 1 0 0 1 30.8 30.8V31A1 1 0 0 1 29.8 32H25.6L24.5 30.9Z" fill="var(--logo-tag)"/>
+          <path d="M32.6 29.8H36A1 1 0 0 1 37 30.8V31A1 1 0 0 1 36 32H32.6L31.6 30.9Z" fill="var(--logo-tag)"/>
+          <circle cx="20.6" cy="34.8" r="1.8" fill="#8B5CF6"/>
+          <rect x="24.5" y="33.8" width="12.2" height="2" rx="1" fill="var(--logo-bar)"/>
+          <path d="M25.6 37.4H32.4A1.1 1.1 0 0 1 33.5 38.5A1.1 1.1 0 0 1 32.4 39.6H25.6L24.5 38.5Z" fill="var(--logo-tag)"/>
+        </svg>
+        <h1 data-i18n="title">Sign in to Logbook</h1>
+      </div>
       <p class="subtitle" data-i18n="subtitle">Access your private Supabase-backed log workspace.</p>
 
       <div class="db-tabs">

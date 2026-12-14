@@ -1,5 +1,5 @@
 {
-  "name": "Log Manager",
+  "name": "Logbook",
   "description": "Android log management system with Supabase PostgreSQL synchronization, offline SQLite storage, tag organization, and embedded web viewer",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

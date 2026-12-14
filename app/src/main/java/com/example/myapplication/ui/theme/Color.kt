@@ -135,3 +135,4 @@ val BlueOnPrimaryContainer = ObsidianAccent.BLUE.onPrimaryContainerDark
 val EmeraldStatus = ObsidianSecondary
 val EmeraldStatusContainer = Color(0xFF10B981)
 val ColorError = ObsidianError
+

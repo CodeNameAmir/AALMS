@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Log Manager"
+rootProject.name = "Logbook"
 include(":app")
