@@ -177,6 +177,9 @@ fun LoginScreen(
     }
 
     MyApplicationTheme(darkTheme = isDarkTheme, accent = accent) {
+        val bodyFont = if (isPersian) com.example.myapplication.ui.theme.VazirmatnFontFamily else com.example.myapplication.ui.theme.GeistFontFamily
+        val displayFont = if (isPersian) com.example.myapplication.ui.theme.VazirmatnFontFamily else com.example.myapplication.ui.theme.SpaceGroteskFontFamily
+
         CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
@@ -191,7 +194,7 @@ fun LoginScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Top Bar matching login.html
+                    // Top Bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -201,8 +204,9 @@ fun LoginScreen(
                     ) {
                         Text(
                             text = strings.brand,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            fontFamily = displayFont,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
 
@@ -212,10 +216,10 @@ fun LoginScreen(
                         ) {
                             OutlinedButton(
                                 onClick = { isPersian = !isPersian },
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
                                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -231,6 +235,7 @@ fun LoginScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = strings.langToggle,
+                                    fontFamily = bodyFont,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -238,10 +243,10 @@ fun LoginScreen(
 
                             OutlinedButton(
                                 onClick = { isDarkTheme = !isDarkTheme },
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
                                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -257,6 +262,7 @@ fun LoginScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = if (isDarkTheme) strings.light else strings.dark,
+                                    fontFamily = bodyFont,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -264,7 +270,7 @@ fun LoginScreen(
                         }
                     }
 
-                    // Centered Auth Card
+                    // Centered Auth Card with layered slate-gray elevation
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -275,17 +281,18 @@ fun LoginScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 420.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Column(
                                 modifier = Modifier.padding(24.dp)
                             ) {
                                 Text(
                                     text = strings.title,
+                                    fontFamily = displayFont,
                                     fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     letterSpacing = (-0.25).sp
                                 )
@@ -294,6 +301,7 @@ fun LoginScreen(
 
                                 Text(
                                     text = strings.subtitle,
+                                    fontFamily = bodyFont,
                                     fontSize = 13.5.sp,
                                     lineHeight = 20.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -301,23 +309,24 @@ fun LoginScreen(
 
                                 Spacer(modifier = Modifier.height(20.dp))
 
-                                // 2-Tab Database Selector (.db-tabs)
+                                // 2-Tab Database Selector with slate-gray track & elevated active tab
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(9.dp),
-                                    color = MaterialTheme.colorScheme.background,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(3.dp),
+                                            .padding(4.dp),
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         val isSupabaseSelected = currentDbMode == DatabaseMode.SUPABASE
                                         DbSelectorTab(
                                             label = strings.dbPostgres,
                                             selected = isSupabaseSelected,
+                                            fontFamily = bodyFont,
                                             onClick = {
                                                 isSignUpMode = false
                                                 viewModel.clearMessages()
@@ -331,6 +340,7 @@ fun LoginScreen(
                                         DbSelectorTab(
                                             label = strings.dbLocal,
                                             selected = isLocal,
+                                            fontFamily = bodyFont,
                                             onClick = {
                                                 viewModel.clearMessages()
                                                 viewModel.setDatabaseMode(DatabaseMode.LOCAL)
@@ -348,7 +358,7 @@ fun LoginScreen(
                                 if (error != null) {
                                     Surface(
                                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(10.dp),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -357,6 +367,7 @@ fun LoginScreen(
                                     ) {
                                         Text(
                                             text = error!!,
+                                            fontFamily = bodyFont,
                                             color = MaterialTheme.colorScheme.onErrorContainer,
                                             fontSize = 13.sp,
                                             lineHeight = 18.sp,
@@ -375,7 +386,7 @@ fun LoginScreen(
                                     val successColor = if (isDarkTheme) EmeraldStatus else Color(0xFF047857)
                                     Surface(
                                         color = EmeraldStatusContainer.copy(alpha = 0.14f),
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(10.dp),
                                         border = BorderStroke(1.dp, EmeraldStatusContainer.copy(alpha = 0.4f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -384,6 +395,7 @@ fun LoginScreen(
                                     ) {
                                         Text(
                                             text = displaySuccess,
+                                            fontFamily = bodyFont,
                                             color = successColor,
                                             fontSize = 13.sp,
                                             lineHeight = 18.sp,
@@ -395,6 +407,7 @@ fun LoginScreen(
                                 // Username Field
                                 Text(
                                     text = strings.username,
+                                    fontFamily = bodyFont,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -410,16 +423,16 @@ fun LoginScreen(
                                         .fillMaxWidth()
                                         .testTag("username_input"),
                                     singleLine = true,
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                                     keyboardActions = KeyboardActions(
                                         onNext = { focusManager.moveFocus(FocusDirection.Down) }
                                     ),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                                         focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                        unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                                        focusedContainerColor = MaterialTheme.colorScheme.background,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                                         unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                                         focusedTextColor = MaterialTheme.colorScheme.onSurface,
                                         cursorColor = MaterialTheme.colorScheme.primary
@@ -431,6 +444,7 @@ fun LoginScreen(
                                 // Password Field
                                 Text(
                                     text = strings.password,
+                                    fontFamily = bodyFont,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -446,7 +460,7 @@ fun LoginScreen(
                                         .fillMaxWidth()
                                         .testTag("password_input"),
                                     singleLine = true,
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                     keyboardActions = KeyboardActions(
@@ -463,10 +477,10 @@ fun LoginScreen(
                                         }
                                     },
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                                         focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                        unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                                        focusedContainerColor = MaterialTheme.colorScheme.background,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                                         unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                                         focusedTextColor = MaterialTheme.colorScheme.onSurface,
                                         cursorColor = MaterialTheme.colorScheme.primary
@@ -482,10 +496,12 @@ fun LoginScreen(
                                         .fillMaxWidth()
                                         .height(48.dp)
                                         .testTag("auth_submit_button"),
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     ),
                                     enabled = isSubmitEnabled
                                 ) {
@@ -493,11 +509,12 @@ fun LoginScreen(
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(18.dp),
                                             strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = if (isLocal && isSignUpMode) strings.signingUp else strings.signingIn,
+                                            fontFamily = bodyFont,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 14.sp
                                         )
@@ -510,6 +527,7 @@ fun LoginScreen(
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = if (isLocal && isSignUpMode) strings.signup else strings.signin,
+                                            fontFamily = bodyFont,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 14.sp
                                         )
@@ -527,6 +545,7 @@ fun LoginScreen(
                                     ) {
                                         Text(
                                             text = if (isSignUpMode) strings.haveAccount else strings.needAccount,
+                                            fontFamily = bodyFont,
                                             fontSize = 13.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -542,6 +561,7 @@ fun LoginScreen(
                                         ) {
                                             Text(
                                                 text = if (isSignUpMode) strings.signinLink else strings.signupLink,
+                                                fontFamily = bodyFont,
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.primary
@@ -551,6 +571,7 @@ fun LoginScreen(
                                 } else {
                                     Text(
                                         text = if (supabaseConfigured) strings.cloudNote else strings.pgNotConfigured,
+                                        fontFamily = bodyFont,
                                         fontSize = 12.sp,
                                         lineHeight = 18.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -565,7 +586,7 @@ fun LoginScreen(
                         }
                     }
 
-                    // Footer matching login.html
+                    // Footer
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -583,6 +604,7 @@ fun LoginScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = strings.footer,
+                            fontFamily = bodyFont,
                             fontSize = 12.sp,
                             lineHeight = 16.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
@@ -599,15 +621,16 @@ fun LoginScreen(
 private fun DbSelectorTab(
     label: String,
     selected: Boolean,
+    fontFamily: androidx.compose.ui.text.font.FontFamily,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
         modifier = modifier.height(40.dp),
-        shape = RoundedCornerShape(7.dp),
-        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null
+        shape = RoundedCornerShape(9.dp),
+        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)) else null
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -615,6 +638,7 @@ private fun DbSelectorTab(
         ) {
             Text(
                 text = label,
+                fontFamily = fontFamily,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,

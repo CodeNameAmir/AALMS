@@ -39,7 +39,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -65,6 +70,7 @@ import com.example.myapplication.ui.theme.VazirmatnFontFamily
 import com.example.myapplication.ui.theme.containsRtlScript
 import com.example.myapplication.util.FileUtils
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
@@ -450,13 +456,14 @@ private fun ObsidianFeedHeader(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp)
                     .padding(top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Row 1: Terminal Brand + Server Status Pill + Tools Hub Button
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -492,38 +499,62 @@ private fun ObsidianFeedHeader(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Floating Server Status Pill
-                        Surface(
-                            onClick = onToggleServer,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .heightIn(min = 36.dp)
-                                .testTag("toggle_server_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        if (isServerRunning) {
+                            // Live Server Address Pill + Stop action
+                            Surface(
+                                onClick = onToggleServer,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .testTag("toggle_server_button")
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isServerRunning) MaterialTheme.colorScheme.secondary
-                                            else MaterialTheme.colorScheme.outline
-                                        )
-                                )
-                                Text(
-                                    text = if (isServerRunning) "$ip:$activeServerPort" else "Server Offline",
-                                    fontFamily = SpaceMonoFontFamily,
-                                    fontSize = 11.sp,
-                                    color = if (isServerRunning) MaterialTheme.colorScheme.secondary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
+                                Row(
+                                    modifier = Modifier.padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.secondary)
+                                    )
+                                    Text(
+                                        text = "$ip:$activeServerPort",
+                                        fontFamily = SpaceMonoFontFamily,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        maxLines = 1
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.Pause,
+                                        contentDescription = "Pause server",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            // Play button when server is offline (like before)
+                            Surface(
+                                onClick = onToggleServer,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.38f)),
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .testTag("toggle_server_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = "Start server",
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -559,7 +590,9 @@ private fun ObsidianFeedHeader(
                         if (searchFocused) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.outlineVariant
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -613,149 +646,263 @@ private fun ObsidianFeedHeader(
                     }
                 }
 
-                // Row 3: Horizontal Filter Strip
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Pinned toggle chip
-                    FilterTogglePill(
-                        label = "Pinned",
-                        icon = Icons.Default.PushPin,
-                        selected = filterPinned,
-                        onClick = { onFilterPinnedChange(!filterPinned) }
-                    )
+                // Row 3: Edge-to-edge Horizontal Filter Strip (Tag -> Category -> Has File -> Pinned)
+                val filterScrollState = rememberScrollState()
+                val filterScope = rememberCoroutineScope()
+                val canScrollForward by remember {
+                    derivedStateOf { filterScrollState.canScrollForward }
+                }
+                val canScrollBackward by remember {
+                    derivedStateOf { filterScrollState.canScrollBackward }
+                }
 
-                    // Has Attachment toggle chip
-                    FilterTogglePill(
-                        label = "Has Attachment",
-                        icon = Icons.Default.AttachFile,
-                        selected = filterHasFile,
-                        onClick = { onFilterHasFileChange(!filterHasFile) }
-                    )
-
-                    // Category dropdown pill
-                    var categoryMenuExpanded by remember { mutableStateOf(false) }
-                    val activeCat = categories.find { it.id == selectedCategoryId }
-                    Box {
-                        DropdownPill(
-                            label = activeCat?.name ?: "All categories",
-                            active = selectedCategoryId.isNotEmpty(),
-                            onClick = { categoryMenuExpanded = true },
-                            modifier = Modifier.testTag("category_filter_button")
-                        )
-                        DropdownMenu(
-                            expanded = categoryMenuExpanded,
-                            onDismissRequest = { categoryMenuExpanded = false },
-                            modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("All categories", color = MaterialTheme.colorScheme.onSurface) },
-                                onClick = {
-                                    onCategoryChange("")
-                                    categoryMenuExpanded = false
-                                }
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(filterScrollState)
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // 1. Tag dropdown pill
+                        var tagMenuExpanded by remember { mutableStateOf(false) }
+                        val activeTag = tags.find { it.id == selectedTagId }
+                        Box {
+                            DropdownPill(
+                                label = activeTag?.let { "#${it.name}" } ?: "All tags",
+                                active = selectedTagId.isNotEmpty(),
+                                leadingIcon = Icons.Default.Tag,
+                                activeDotColor = activeTag?.let { parseColor(it.color) },
+                                onClick = { tagMenuExpanded = true },
+                                modifier = Modifier.testTag("tag_filter_button")
                             )
-                            categories.forEach { category ->
+                            DropdownMenu(
+                                expanded = tagMenuExpanded,
+                                onDismissRequest = { tagMenuExpanded = false },
+                                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            ) {
                                 DropdownMenuItem(
-                                    text = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(parseColor(category.color))
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(category.name, color = MaterialTheme.colorScheme.onSurface)
-                                        }
-                                    },
+                                    text = { Text("All tags", color = MaterialTheme.colorScheme.onSurface) },
                                     onClick = {
-                                        onCategoryChange(category.id)
-                                        categoryMenuExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // Tag dropdown pill
-                    var tagMenuExpanded by remember { mutableStateOf(false) }
-                    val activeTag = tags.find { it.id == selectedTagId }
-                    Box {
-                        DropdownPill(
-                            label = activeTag?.let { "#${it.name}" } ?: "All tags",
-                            active = selectedTagId.isNotEmpty(),
-                            onClick = { tagMenuExpanded = true },
-                            modifier = Modifier.testTag("tag_filter_button")
-                        )
-                        DropdownMenu(
-                            expanded = tagMenuExpanded,
-                            onDismissRequest = { tagMenuExpanded = false },
-                            modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("All tags", color = MaterialTheme.colorScheme.onSurface) },
-                                onClick = {
-                                    onTagChange("")
-                                    tagMenuExpanded = false
-                                }
-                            )
-                            tags.forEach { tag ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(parseColor(tag.color))
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                "#${tag.name}",
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                fontFamily = SpaceMonoFontFamily
-                                            )
-                                        }
-                                    },
-                                    onClick = {
-                                        onTagChange(tag.id)
+                                        onTagChange("")
                                         tagMenuExpanded = false
                                     }
                                 )
+                                tags.forEach { tag ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(parseColor(tag.color))
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    "#${tag.name}",
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    fontFamily = SpaceMonoFontFamily
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            onTagChange(tag.id)
+                                            tagMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // 2. Category dropdown pill
+                        var categoryMenuExpanded by remember { mutableStateOf(false) }
+                        val activeCat = categories.find { it.id == selectedCategoryId }
+                        Box {
+                            DropdownPill(
+                                label = activeCat?.name ?: "All categories",
+                                active = selectedCategoryId.isNotEmpty(),
+                                leadingIcon = Icons.Default.Category,
+                                activeDotColor = activeCat?.let { parseColor(it.color) },
+                                onClick = { categoryMenuExpanded = true },
+                                modifier = Modifier.testTag("category_filter_button")
+                            )
+                            DropdownMenu(
+                                expanded = categoryMenuExpanded,
+                                onDismissRequest = { categoryMenuExpanded = false },
+                                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("All categories", color = MaterialTheme.colorScheme.onSurface) },
+                                    onClick = {
+                                        onCategoryChange("")
+                                        categoryMenuExpanded = false
+                                    }
+                                )
+                                categories.forEach { category ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(parseColor(category.color))
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(category.name, color = MaterialTheme.colorScheme.onSurface)
+                                            }
+                                        },
+                                        onClick = {
+                                            onCategoryChange(category.id)
+                                            categoryMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // 3. Has Attachment toggle chip
+                        FilterTogglePill(
+                            label = "Has Attachment",
+                            icon = Icons.Default.AttachFile,
+                            selected = filterHasFile,
+                            onClick = { onFilterHasFileChange(!filterHasFile) }
+                        )
+
+                        // 4. Pinned toggle chip (last)
+                        FilterTogglePill(
+                            label = "Pinned",
+                            icon = Icons.Default.PushPin,
+                            selected = filterPinned,
+                            onClick = { onFilterPinnedChange(!filterPinned) }
+                        )
+
+                        if (searchQuery.isNotEmpty() || selectedTagId.isNotEmpty() || selectedCategoryId.isNotEmpty() || filterPinned || filterHasFile) {
+                            Surface(
+                                onClick = onClearFilters,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Reset filters",
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Reset",
+                                        fontFamily = GeistFontFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
                             }
                         }
                     }
 
-                    if (searchQuery.isNotEmpty() || selectedTagId.isNotEmpty() || selectedCategoryId.isNotEmpty() || filterPinned || filterHasFile) {
-                        Surface(
-                            onClick = onClearFilters,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+                    // Leading scroll fade + back hint when scrolled
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = canScrollBackward,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(52.dp)
+                                .height(36.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            MaterialTheme.colorScheme.surface,
+                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            Surface(
+                                onClick = {
+                                    filterScope.launch {
+                                        filterScrollState.animateScrollTo(
+                                            (filterScrollState.value - 240).coerceAtLeast(0)
+                                        )
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .padding(start = 6.dp)
+                                    .size(26.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Reset filters",
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "Reset",
-                                    fontFamily = GeistFontFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronLeft,
+                                        contentDescription = "Scroll filters left",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Trailing scroll fade + forward chevron hint so continuation is unmistakable
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = canScrollForward,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(52.dp)
+                                .height(36.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                            MaterialTheme.colorScheme.surface
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            Surface(
+                                onClick = {
+                                    filterScope.launch {
+                                        filterScrollState.animateScrollTo(
+                                            (filterScrollState.value + 240).coerceAtMost(filterScrollState.maxValue)
+                                        )
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .padding(end = 6.dp)
+                                    .size(26.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = "Scroll filters right",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -769,7 +916,7 @@ private fun ObsidianFeedHeader(
 @Composable
 private fun FilterTogglePill(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit
 ) {
@@ -782,7 +929,7 @@ private fun FilterTogglePill(
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = icon,
@@ -807,36 +954,71 @@ private fun DropdownPill(
     label: String,
     active: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    activeDotColor: Color? = null
 ) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val activeTint = remember(active, activeDotColor, isDark) {
+        when {
+            !active -> null
+            activeDotColor != null && isDark && activeDotColor.luminance() < 0.18f ->
+                lerp(activeDotColor, Color.White, 0.35f)
+            activeDotColor != null -> activeDotColor
+            else -> null
+        }
+    }
+    val resolvedAccent = activeTint ?: MaterialTheme.colorScheme.primary
+
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (active) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer,
+        color = if (active && activeTint != null) {
+            activeTint.copy(alpha = 0.14f)
+        } else if (active) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
         border = BorderStroke(
             1.dp,
-            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+            if (active) resolvedAccent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            modifier = Modifier.padding(start = 11.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
+            if (active && activeDotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(activeDotColor)
+                )
+            } else if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = if (active) resolvedAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
             Text(
                 text = label,
                 fontFamily = GeistFontFamily,
                 fontWeight = FontWeight.Medium,
                 fontSize = 12.sp,
-                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (active) resolvedAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Icon(
                 imageVector = Icons.Default.KeyboardArrowDown,
                 contentDescription = null,
-                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (active) resolvedAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -856,7 +1038,18 @@ private fun ObsidianLogCard(
     onDownloadClick: (String) -> Unit
 ) {
     val log = logWithCat.log
-    val catName = logWithCat.categoryName ?: "General"
+    val catName = logWithCat.categoryName ?: "Uncategorized"
+    val rawCatColor = remember(logWithCat.categoryColor) {
+        logWithCat.categoryColor?.takeIf { it.isNotBlank() }?.let { parseColor(it) }
+    }
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val catTextColor = remember(rawCatColor, isDarkSurface) {
+        when {
+            rawCatColor == null -> null
+            isDarkSurface && rawCatColor.luminance() < 0.18f -> lerp(rawCatColor, Color.White, 0.35f)
+            else -> rawCatColor
+        }
+    }
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var copiedFlash by remember { mutableStateOf(false) }
@@ -912,22 +1105,33 @@ private fun ObsidianLogCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Category pill
+                    // Category pill using its own categoryColor
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        color = rawCatColor?.copy(alpha = 0.14f) ?: MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            rawCatColor?.copy(alpha = 0.35f) ?: MaterialTheme.colorScheme.outlineVariant
+                        )
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             if (log.pinned) {
                                 Icon(
                                     imageVector = Icons.Default.PushPin,
                                     contentDescription = "Pinned",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = catTextColor ?: MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(12.dp)
+                                )
+                            } else if (rawCatColor != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(rawCatColor)
                                 )
                             }
                             Text(
@@ -935,7 +1139,7 @@ private fun ObsidianLogCard(
                                 fontFamily = GeistFontFamily,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.primary
+                                color = catTextColor ?: MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

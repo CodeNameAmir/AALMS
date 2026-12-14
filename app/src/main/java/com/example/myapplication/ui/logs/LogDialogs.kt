@@ -501,7 +501,20 @@ fun DeleteCategoryDialog(
                             contentColor = MaterialTheme.colorScheme.onSurface
                         )
                     ) {
-                        Text(selectedCategory?.name ?: "Select Category")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            selectedCategory?.let { cat ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(parseColor(cat.color))
+                                )
+                            }
+                            Text(selectedCategory?.name ?: "Select Category")
+                        }
                     }
                     DropdownMenu(
                         expanded = expanded,
@@ -510,7 +523,20 @@ fun DeleteCategoryDialog(
                     ) {
                         categories.forEach { cat ->
                             DropdownMenuItem(
-                                text = { Text(cat.name, color = MaterialTheme.colorScheme.onSurface) },
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(parseColor(cat.color))
+                                        )
+                                        Text(cat.name, color = MaterialTheme.colorScheme.onSurface)
+                                    }
+                                },
                                 onClick = {
                                     selectedCategory = cat
                                     expanded = false

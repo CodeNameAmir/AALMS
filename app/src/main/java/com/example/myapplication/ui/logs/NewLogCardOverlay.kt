@@ -317,12 +317,16 @@ fun NewLogCardOverlay(
                         ) {
                             var categoryMenuExpanded by remember { mutableStateOf(false) }
                             val currentCat = categories.find { it.id == selectedCategoryId }
+                            val currentCatColor = currentCat?.let { parseColor(it.color) }
                             Box(modifier = Modifier.weight(1f)) {
                                 Surface(
                                     onClick = { categoryMenuExpanded = true },
                                     shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    color = currentCatColor?.copy(alpha = 0.10f) ?: MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        currentCatColor?.copy(alpha = 0.45f) ?: MaterialTheme.colorScheme.outlineVariant
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(44.dp)
@@ -333,19 +337,33 @@ fun NewLogCardOverlay(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(
-                                            text = currentCat?.name ?: "Uncategorized",
-                                            fontFamily = GeistFontFamily,
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (currentCatColor != null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(currentCatColor)
+                                                )
+                                            }
+                                            Text(
+                                                text = currentCat?.name ?: "Uncategorized",
+                                                fontFamily = GeistFontFamily,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (currentCat != null) FontWeight.Medium else FontWeight.Normal,
+                                                color = currentCatColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         Icon(
                                             imageVector = Icons.Default.KeyboardArrowDown,
                                             contentDescription = "Select category",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = currentCatColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
