@@ -1,64 +1,78 @@
 package com.example.myapplication.ui.theme
 
 import android.app.Activity
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.core.view.WindowCompat
 
-private val DarkColorScheme = darkColorScheme(
-    primary = BluePrimary,
-    onPrimary = Color.White,
-    primaryContainer = BluePrimaryContainer,
-    onPrimaryContainer = BlueOnPrimaryContainer,
-    secondary = BluePrimaryLight,
-    onSecondary = Color(0xFF0F172A),
-    secondaryContainer = Color(0xFF1E293B),
-    onSecondaryContainer = Color(0xFFDBEAFE),
-    tertiary = Color(0xFF38BDF8),
-    onTertiary = Color(0xFF0C4A6E),
-    tertiaryContainer = Color(0xFF075985).copy(alpha = 0.5f),
-    onTertiaryContainer = Color(0xFFE0F2FE),
-    background = DarkBg,
-    onBackground = TextPrimaryDark,
-    surface = DarkBg2,
-    onSurface = TextPrimaryDark,
-    surfaceVariant = DarkBg3,
-    onSurfaceVariant = TextSecondaryDark,
-    surfaceContainer = DarkBg2,
-    surfaceContainerHigh = DarkBg3,
-    surfaceContainerHighest = DarkSurfaceHighest,
-    outline = DarkBorder,
-    outlineVariant = DarkBorderSubtle,
-    error = ColorError,
-    onError = Color(0xFF450A0A),
-    errorContainer = Color(0xFF3F1D24),
-    onErrorContainer = Color(0xFFFECDD3)
+private fun buildObsidianDarkScheme(accent: ObsidianAccent): ColorScheme = darkColorScheme(
+    primary = accent.primaryDark,
+    onPrimary = accent.onPrimaryDark,
+    primaryContainer = accent.primaryContainerDark,
+    onPrimaryContainer = accent.onPrimaryContainerDark,
+    secondary = ObsidianSecondary,
+    onSecondary = ObsidianOnSecondary,
+    secondaryContainer = ObsidianSecondaryContainer,
+    onSecondaryContainer = ObsidianOnSecondaryContainer,
+    tertiary = ObsidianTertiary,
+    onTertiary = ObsidianOnTertiary,
+    tertiaryContainer = ObsidianTertiaryContainer,
+    onTertiaryContainer = ObsidianOnTertiaryContainer,
+    error = ObsidianError,
+    onError = ObsidianOnError,
+    errorContainer = ObsidianErrorContainer,
+    onErrorContainer = ObsidianOnErrorContainer,
+    background = ObsidianBackground,
+    onBackground = ObsidianOnSurface,
+    surface = ObsidianSurface,
+    onSurface = ObsidianOnSurface,
+    surfaceVariant = ObsidianSurfaceVariant,
+    onSurfaceVariant = ObsidianOnSurfaceVariant,
+    surfaceDim = ObsidianSurfaceDim,
+    surfaceBright = ObsidianSurfaceBright,
+    surfaceContainerLowest = ObsidianSurfaceContainerLowest,
+    surfaceContainerLow = ObsidianSurfaceContainerLow,
+    surfaceContainer = ObsidianSurfaceContainer,
+    surfaceContainerHigh = ObsidianSurfaceContainerHigh,
+    surfaceContainerHighest = ObsidianSurfaceContainerHighest,
+    outline = ObsidianOutline,
+    outlineVariant = ObsidianOutlineVariant,
+    inverseSurface = ObsidianInverseSurface,
+    inverseOnSurface = ObsidianInverseOnSurface,
+    inversePrimary = ObsidianInversePrimary,
+    scrim = ObsidianScrim
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = BluePrimaryDark,
+private fun buildLightScheme(accent: ObsidianAccent): ColorScheme = lightColorScheme(
+    primary = accent.primaryLight,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDBEAFE),
-    onPrimaryContainer = Color(0xFF1E3A8A),
-    secondary = BluePrimary,
+    primaryContainer = accent.primaryContainerDark.copy(alpha = 0.16f),
+    onPrimaryContainer = accent.primaryLight,
+    secondary = Color(0xFF059669),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEFF6FF),
-    onSecondaryContainer = Color(0xFF1E3A8A),
-    tertiary = Color(0xFF0284C7),
+    secondaryContainer = Color(0xFFD1FAE5),
+    onSecondaryContainer = Color(0xFF065F46),
+    tertiary = Color(0xFFD97706),
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFE0F2FE),
-    onTertiaryContainer = Color(0xFF075985),
+    tertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = Color(0xFF78350F),
     background = LightCanvas,
     onBackground = TextPrimaryLight,
     surface = LightSurface,
     onSurface = TextPrimaryLight,
     surfaceVariant = LightSurfaceVariant,
     onSurfaceVariant = TextSecondaryLight,
+    surfaceContainerLowest = LightSurface,
+    surfaceContainerLow = LightSurfaceLow,
     surfaceContainer = LightSurface,
     surfaceContainerHigh = LightSurfaceVariant,
     surfaceContainerHighest = LightSurfaceHighest,
@@ -70,18 +84,38 @@ private val LightColorScheme = lightColorScheme(
     onErrorContainer = Color(0xFF991B1B)
 )
 
+val ObsidianShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(24.dp)
+)
+
 @Composable
 fun MyApplicationTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    // Disable dynamicColor by default to prevent device wallpaper blue tint from overriding custom palette
-    dynamicColor: Boolean = false,
+    darkTheme: Boolean = true,
+    accent: ObsidianAccent = ObsidianAccent.BLUE,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val colorScheme = if (darkTheme) buildObsidianDarkScheme(accent) else buildLightScheme(accent)
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+        }
+    }
 
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
+        shapes = ObsidianShapes,
         content = content
     )
 }

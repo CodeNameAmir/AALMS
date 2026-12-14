@@ -1995,8 +1995,9 @@ tr.new-row{animation:flash .8s ease}
     const cur = $('#attachCurrent');
     cur.textContent = '';
     if (!isCloud && log && log.attachment_name) {
+      const sz = fmtSize(log.attachment_size);
       cur.appendChild(el('div', {}, [
-        '📎 ' + log.attachment_name + ' (' + fmtSize(log.attachment_size) + ') ',
+        '📎 ' + log.attachment_name + (sz ? ' (' + sz + ')' : '') + ' ',
         el('a', { href: '/uploads/' + encodeURIComponent(log.attachment_path), target: '_blank' }, ['Download']),
         ' ',
         (() => {
@@ -2209,10 +2210,11 @@ tr.new-row{animation:flash .8s ease}
       grid.appendChild(el('div', { class: 'v' }, ['Pinned']));
     }
     if (l.attachment_name) {
+      const sz = fmtSize(l.attachment_size);
       grid.appendChild(el('div', { class: 'k' }, ['Attachment']));
       grid.appendChild(el('div', { class: 'v' }, [
         el('a', { href: '/uploads/' + encodeURIComponent(l.attachment_path), target: '_blank' },
-          [l.attachment_name + ' (' + fmtSize(l.attachment_size) + ')'])
+          [l.attachment_name + (sz ? ' (' + sz + ')' : '')])
       ]));
     }
     body.appendChild(grid);

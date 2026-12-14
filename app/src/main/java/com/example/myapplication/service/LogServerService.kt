@@ -22,6 +22,7 @@ import com.example.myapplication.data.model.Tag
 import com.example.myapplication.data.model.User
 import com.example.myapplication.data.supabase.SupabaseLoginResult
 import com.example.myapplication.data.supabase.SupabaseManager
+import com.example.myapplication.util.FileUtils
 import com.example.myapplication.util.ImportExportUtils
 import com.example.myapplication.util.PasswordUtils
 import com.google.gson.Gson
@@ -95,7 +96,9 @@ data class WebSession(
     val userId: String,
     val databaseMode: String = "LOCAL",
     val username: String = "",
-    val supabaseToken: String = ""
+    val supabaseToken: String = "",
+    val localUserId: String? = null,
+    val supabaseUserId: String? = null
 )
 
 @Serializable
@@ -540,12 +543,7 @@ class LogServerService : Service() {
                             val basePath = filesDir.canonicalFile.toPath()
                             val targetPath = file.canonicalFile.toPath()
                             if (targetPath.startsWith(basePath) && file.exists() && file.isFile) {
-                                val originalName = try {
-                                    val parts = safeName.split("_")
-                                    if (parts.size >= 3) safeName.substringAfter(parts[1] + "_") else safeName
-                                } catch (_: Exception) {
-                                    safeName
-                                }
+                                val originalName = FileUtils.resolveLegacyDisplayName(safeName)
                                 call.response.header(
                                     HttpHeaders.ContentDisposition,
                                     ContentDisposition.Attachment
@@ -610,12 +608,18 @@ class LogServerService : Service() {
                                                     logDao.insertUser(remoteUser)
                                                 }
                                                 repository.supabaseLogService.setSessionToken(result.sessionToken)
+                                                val resolvedLocalId = repository.userManager.resolveLocalUserId(
+                                                    preferredUsername = remoteUser.username,
+                                                    fallbackUserId = remoteUser.id
+                                                )
                                                 call.sessions.set(
                                                     WebSession(
                                                         userId = remoteUser.id,
                                                         databaseMode = DatabaseMode.SUPABASE.name,
                                                         username = remoteUser.username,
-                                                        supabaseToken = result.sessionToken
+                                                        supabaseToken = result.sessionToken,
+                                                        localUserId = resolvedLocalId,
+                                                        supabaseUserId = remoteUser.id
                                                     )
                                                 )
                                                 call.respond(SuccessResponse(true))
@@ -639,7 +643,8 @@ class LogServerService : Service() {
                                             WebSession(
                                                 userId = localUser.id,
                                                 databaseMode = DatabaseMode.LOCAL.name,
-                                                username = localUser.username
+                                                username = localUser.username,
+                                                localUserId = localUser.id
                                             )
                                         )
                                         call.respond(SuccessResponse(true))
@@ -839,7 +844,31 @@ class LogServerService : Service() {
                                             }
                                         }
                                     }
-                                    call.sessions.set(session.copy(databaseMode = targetMode.name))
+                                    val updatedSession = if (targetMode == DatabaseMode.LOCAL) {
+                                        val localId = session.localUserId
+                                            ?: repository.userManager.resolveLocalUserId(
+                                                preferredUsername = session.username,
+                                                fallbackUserId = session.userId
+                                            )
+                                            ?: session.userId
+                                        val localUser = logDao.getUserById(localId)
+                                        seedLocalDefaultsIfEmpty(localId)
+                                        session.copy(
+                                            userId = localId,
+                                            databaseMode = targetMode.name,
+                                            username = localUser?.username ?: session.username,
+                                            localUserId = localId,
+                                            supabaseUserId = session.supabaseUserId ?: if (getCurrentMode(session) == DatabaseMode.SUPABASE) session.userId else null
+                                        )
+                                    } else {
+                                        val supaId = session.supabaseUserId ?: session.userId
+                                        session.copy(
+                                            userId = supaId,
+                                            databaseMode = targetMode.name,
+                                            supabaseUserId = supaId
+                                        )
+                                    }
+                                    call.sessions.set(updatedSession)
                                     try {
                                         repository.switchDatabaseMode(targetMode)
                                     } catch (_: Exception) {
@@ -848,7 +877,7 @@ class LogServerService : Service() {
                                     val (st, msg) = if (targetMode == DatabaseMode.SUPABASE) {
                                         "connected" to "Connected"
                                     } else {
-                                        resolveSupabaseConnectionInfo(session)
+                                        resolveSupabaseConnectionInfo(updatedSession)
                                     }
                                     call.respond(
                                         DatabaseModeResponse(
@@ -863,13 +892,17 @@ class LogServerService : Service() {
                                 post("/sync") {
                                     val session = call.sessions.get<WebSession>()!!
                                     val direction = call.request.queryParameters["direction"] ?: "local_to_supabase"
+                                    val cloudUserId = session.supabaseUserId ?: session.userId
+                                    val localUserId = session.localUserId
+                                        ?: repository.userManager.resolveLocalUserId(session.username, session.userId)
+                                        ?: session.userId
                                     try {
                                         val count = withSupabaseSession(session) {
                                             when (direction) {
                                                 "supabase_to_local", "cloud_to_local" ->
-                                                    repository.syncSupabaseToLocal(session.userId)
+                                                    repository.syncSupabaseToLocal(cloudUserId, localUserIdOverride = localUserId)
                                                 else ->
-                                                    repository.syncLocalToSupabase(session.userId)
+                                                    repository.syncLocalToSupabase(cloudUserId, localUserIdOverride = localUserId)
                                             }
                                         }
                                         call.respond(
@@ -1422,15 +1455,12 @@ class LogServerService : Service() {
                                     var fileSize = 0L
                                     multipart.forEachPart { part ->
                                         if (part is PartData.FileItem) {
-                                            val rawOriginal = File(part.originalFileName ?: "file").name
-                                            fileName = rawOriginal.ifBlank { "file" }
-                                            val safeStorageName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                                            val file = File(filesDir, "attach_${System.currentTimeMillis()}_$safeStorageName")
-                                            part.streamProvider().use { input ->
-                                                file.outputStream().use { output -> input.copyTo(output) }
+                                            val saved = part.streamProvider().use { input ->
+                                                FileUtils.saveStreamToInternal(filesDir, part.originalFileName, input)
                                             }
-                                            filePath = file.absolutePath
-                                            fileSize = file.length()
+                                            fileName = saved.fileName
+                                            filePath = saved.filePath
+                                            fileSize = saved.fileSize
                                         }
                                         part.dispose()
                                     }

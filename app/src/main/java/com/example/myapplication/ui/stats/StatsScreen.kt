@@ -24,8 +24,10 @@ import com.example.myapplication.data.CategoryCount
 import com.example.myapplication.data.TagCount
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.ui.logs.parseColor
+import com.example.myapplication.ui.theme.GeistFontFamily
+import com.example.myapplication.ui.theme.SpaceGroteskFontFamily
+import com.example.myapplication.ui.theme.SpaceMonoFontFamily
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StatsScreen(
     viewModel: StatsViewModel,
@@ -38,54 +40,86 @@ fun StatsScreen(
     val databaseMode by viewModel.databaseMode.collectAsState()
     val supabaseError by viewModel.supabaseError.collectAsState()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Statistics", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Spacer(modifier = Modifier.width(12.dp))
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+    ) {
+        // Obsidian Sticky Header matching ServerToolsScreen
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                            onClick = onBack,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.size(38.dp)
                         ) {
-                            Text(
-                                text = if (databaseMode == DatabaseMode.SUPABASE) "Supabase" else "Local SQLite",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
+
+                        Text(
+                            text = "Statistics",
+                            fontFamily = SpaceGroteskFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 20.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            text = if (databaseMode == DatabaseMode.SUPABASE) "Supabase" else "Local SQLite",
+                            fontFamily = SpaceMonoFontFamily,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { padding ->
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+            }
+        }
+
         Column(
             modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (databaseMode == DatabaseMode.SUPABASE && supabaseError != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -103,7 +137,7 @@ fun StatsScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Supabase Connection Error",
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 fontSize = 14.sp
                             )
@@ -114,10 +148,10 @@ fun StatsScreen(
                             fontSize = 12.sp
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { viewModel.retrySupabaseLoad() }) {
+                            Button(onClick = { viewModel.retrySupabaseLoad() }, shape = RoundedCornerShape(10.dp)) {
                                 Text("Retry", fontSize = 12.sp)
                             }
-                            OutlinedButton(onClick = { viewModel.switchToLocal() }) {
+                            OutlinedButton(onClick = { viewModel.switchToLocal() }, shape = RoundedCornerShape(10.dp)) {
                                 Text("Switch to Local", fontSize = 12.sp)
                             }
                         }
@@ -132,10 +166,9 @@ fun StatsScreen(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatCard("Active Tags", tagCounts.size.toString(), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
-                StatCard("Active Days", dayCounts.size.toString(), Modifier.weight(1f), color = Color(0xFF10B981))
+                StatCard("Active Days", dayCounts.size.toString(), Modifier.weight(1f), color = MaterialTheme.colorScheme.secondary)
             }
 
-            // Tag Stats
             ChartCard(title = "Logs by Tag") {
                 if (tagCounts.isEmpty()) {
                     Text(
@@ -152,7 +185,6 @@ fun StatsScreen(
                 }
             }
 
-            // Category Stats
             ChartCard(title = "Logs by Category") {
                 if (categoryCounts.isEmpty()) {
                     Text(
@@ -175,27 +207,26 @@ fun StatsScreen(
 @Composable
 fun StatCard(label: String, value: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified) {
     val displayColor = if (color == Color.Unspecified) MaterialTheme.colorScheme.onSurface else color
-    Card(
+    Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = label.uppercase(),
+                text = label,
+                fontFamily = GeistFontFamily,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.6.sp
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
             )
             Text(
                 text = value,
+                fontFamily = SpaceMonoFontFamily,
                 color = displayColor,
-                fontSize = 28.sp,
-                fontWeight = FontWeight.ExtraBold,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 4.dp)
             )
         }
@@ -204,21 +235,19 @@ fun StatCard(label: String, value: String, modifier: Modifier = Modifier, color:
 
 @Composable
 fun ChartCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = title.uppercase(),
+                text = title,
+                fontFamily = GeistFontFamily,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.6.sp,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(bottom = 14.dp)
             )
             content()
@@ -237,16 +266,27 @@ fun TagStatRow(tc: TagCount, total: Int) {
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 "#${tc.tagName}",
+                fontFamily = SpaceMonoFontFamily,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.width(96.dp),
+                modifier = Modifier.width(110.dp),
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1
             )
-            Text(tc.count.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text(
+                tc.count.toString(),
+                fontFamily = SpaceMonoFontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp
+            )
             Spacer(modifier = Modifier.weight(1f))
-            Text("${(progress * 100).toInt()}%", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "${(progress * 100).toInt()}%",
+                fontFamily = SpaceMonoFontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
         Spacer(modifier = Modifier.height(6.dp))
         LinearProgressIndicator(
@@ -256,7 +296,7 @@ fun TagStatRow(tc: TagCount, total: Int) {
                 .height(6.dp)
                 .clip(CircleShape),
             color = color,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant
+            trackColor = MaterialTheme.colorScheme.surfaceContainerLowest
         )
     }
 }
@@ -272,16 +312,28 @@ fun CategoryStatRow(cc: CategoryCount, total: Int) {
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 cc.categoryName,
+                fontFamily = GeistFontFamily,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.width(96.dp),
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.width(110.dp),
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1
             )
-            Text(cc.count.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text(
+                cc.count.toString(),
+                fontFamily = SpaceMonoFontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp
+            )
             Spacer(modifier = Modifier.weight(1f))
-            Text("${(progress * 100).toInt()}%", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "${(progress * 100).toInt()}%",
+                fontFamily = SpaceMonoFontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
         Spacer(modifier = Modifier.height(6.dp))
         LinearProgressIndicator(
@@ -291,7 +343,7 @@ fun CategoryStatRow(cc: CategoryCount, total: Int) {
                 .height(6.dp)
                 .clip(CircleShape),
             color = color,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant
+            trackColor = MaterialTheme.colorScheme.surfaceContainerLowest
         )
     }
 }

@@ -120,6 +120,16 @@ class LogViewModel(
         viewModelScope, SharingStarted.Eagerly, UserManager.DEFAULT_SERVER_PORT
     )
 
+    val accentTheme: StateFlow<com.example.myapplication.ui.theme.ObsidianAccent> = userManager.accentKey
+        .map { com.example.myapplication.ui.theme.ObsidianAccent.fromKey(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.example.myapplication.ui.theme.ObsidianAccent.BLUE)
+
+    fun setAccentTheme(accent: com.example.myapplication.ui.theme.ObsidianAccent) {
+        viewModelScope.launch {
+            userManager.setAccentKey(accent.key)
+        }
+    }
+
     fun updateServerPort(port: Int, onSaved: (Int) -> Unit = {}) {
         viewModelScope.launch {
             val validPort = port.coerceIn(UserManager.MIN_SERVER_PORT, UserManager.MAX_SERVER_PORT)

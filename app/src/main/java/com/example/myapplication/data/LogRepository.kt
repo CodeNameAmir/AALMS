@@ -268,7 +268,7 @@ class LogRepository(
         userManager.setDatabaseMode(mode)
     }
 
-    suspend fun syncLocalToSupabase(userId: String): Int {
+    suspend fun syncLocalToSupabase(userId: String, localUserIdOverride: String? = null): Int {
         if (!SupabaseManager.isConfigured()) {
             throw IllegalStateException("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
         }
@@ -279,22 +279,25 @@ class LogRepository(
             throw IllegalStateException("Sign out and sign in with Supabase mode first to establish a secure cloud session.")
         }
 
-        val cloudCategoryNames = supabaseLogService.fetchCategories(userId)
+        val cloudUserId = userManager.getEffectiveSupabaseUserId() ?: userId
+        val localUserId = localUserIdOverride ?: userManager.getEffectiveLocalUserId() ?: userId
+
+        val cloudCategoryNames = supabaseLogService.fetchCategories(cloudUserId)
             .map { it.name.lowercase() }
             .toSet()
-        val localCategories = logDao.getAllCategories(userId).first()
+        val localCategories = logDao.getAllCategories(localUserId).first()
         for (cat in localCategories) {
             if (!cloudCategoryNames.contains(cat.name.trim().lowercase())) {
-                supabaseLogService.insertCategory(cat)
+                supabaseLogService.insertCategory(cat.copy(userId = cloudUserId))
             }
         }
 
-        val localTags = logDao.getAllTags(userId).first()
+        val localTags = logDao.getAllTags(localUserId).first()
         for (tag in localTags) {
-            supabaseLogService.insertTag(tag)
+            supabaseLogService.insertTag(tag.copy(userId = cloudUserId))
         }
 
-        val localLogs = logDao.getFilteredLogs(userId, "", "", "").first()
+        val localLogs = logDao.getFilteredLogs(localUserId, "", "", "").first()
         if (localLogs.isEmpty()) return 0
 
         val records = localLogs.map {
@@ -304,7 +307,7 @@ class LogRepository(
         return importRes.imported
     }
 
-    suspend fun syncSupabaseToLocal(userId: String): Int {
+    suspend fun syncSupabaseToLocal(userId: String, localUserIdOverride: String? = null): Int {
         if (!SupabaseManager.isConfigured()) {
             throw IllegalStateException("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
         }
@@ -314,26 +317,30 @@ class LogRepository(
         if (!supabaseLogService.hasActiveSession()) {
             throw IllegalStateException("Sign out and sign in with Supabase mode first to establish a secure cloud session.")
         }
-        val existingUser = logDao.getUserById(userId)
+
+        val cloudUserId = userManager.getEffectiveSupabaseUserId() ?: userId
+        val localUserId = localUserIdOverride ?: userManager.getEffectiveLocalUserId() ?: userId
+
+        val existingUser = logDao.getUserById(localUserId)
         if (existingUser == null) {
             val username = userManager.currentUsername.first() ?: "user"
-            logDao.insertUser(User(id = userId, username = username, passwordHash = ""))
+            logDao.insertUser(User(id = localUserId, username = username, passwordHash = ""))
         }
 
-        val cloudCategories = supabaseLogService.fetchCategories(userId)
+        val cloudCategories = supabaseLogService.fetchCategories(cloudUserId)
         for (cat in cloudCategories) {
-            logDao.insertCategory(cat.copy(userId = userId))
+            logDao.insertCategory(cat.copy(userId = localUserId))
         }
 
-        val cloudTags = supabaseLogService.fetchTags(userId)
+        val cloudTags = supabaseLogService.fetchTags(cloudUserId)
         for (tag in cloudTags) {
-            logDao.insertTag(tag.copy(userId = userId))
+            logDao.insertTag(tag.copy(userId = localUserId))
         }
 
-        val cloudLogs = supabaseLogService.fetchAllLogsWithDetails(userId)
+        val cloudLogs = supabaseLogService.fetchAllLogsWithDetails(cloudUserId)
         for (item in cloudLogs) {
-            logDao.insertLog(item.log.copy(userId = userId))
-            logDao.replaceTagsForLog(item.log.id, item.tags.map { it.id }, userId)
+            logDao.insertLog(item.log.copy(userId = localUserId))
+            logDao.replaceTagsForLog(item.log.id, item.tags.map { it.id }, localUserId)
         }
         return cloudLogs.size
     }

@@ -24,6 +24,9 @@ interface LogDao {
     @Query("SELECT * FROM users ORDER BY username ASC")
     fun getAllUsers(): Flow<List<User>>
 
+    @Query("SELECT user_id FROM logs GROUP BY user_id ORDER BY COUNT(*) DESC LIMIT 1")
+    suspend fun getPrimaryLogOwnerUserId(): String?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertUser(user: User): Long
 

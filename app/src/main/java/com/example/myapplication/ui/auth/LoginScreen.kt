@@ -41,6 +41,7 @@ import com.example.myapplication.data.supabase.SupabaseManager
 import com.example.myapplication.ui.theme.EmeraldStatus
 import com.example.myapplication.ui.theme.EmeraldStatusContainer
 import com.example.myapplication.ui.theme.MyApplicationTheme
+import com.example.myapplication.ui.theme.ObsidianAccent
 
 private data class LoginStrings(
     val brand: String,
@@ -126,6 +127,7 @@ private val PersianStrings = LoginStrings(
 @Composable
 fun LoginScreen(
     viewModel: AuthViewModel,
+    accent: ObsidianAccent = ObsidianAccent.BLUE,
     onLoginSuccess: () -> Unit
 ) {
     var username by rememberSaveable { mutableStateOf("") }
@@ -134,8 +136,7 @@ fun LoginScreen(
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var isPersian by rememberSaveable { mutableStateOf(false) }
 
-    val systemDark = isSystemInDarkTheme()
-    var isDarkTheme by rememberSaveable { mutableStateOf(systemDark) }
+    var isDarkTheme by rememberSaveable { mutableStateOf(true) }
 
     val currentDbMode by viewModel.databaseMode.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
@@ -175,7 +176,7 @@ fun LoginScreen(
         }
     }
 
-    MyApplicationTheme(darkTheme = isDarkTheme) {
+    MyApplicationTheme(darkTheme = isDarkTheme, accent = accent) {
         CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
             Surface(
                 modifier = Modifier.fillMaxSize(),

@@ -29,10 +29,15 @@ class UserManager(
 ) {
     private val USER_ID_KEY = stringPreferencesKey("user_id")
     private val USERNAME_KEY = stringPreferencesKey("username")
+    private val LOCAL_USER_ID_KEY = stringPreferencesKey("local_user_id")
+    private val LOCAL_USERNAME_KEY = stringPreferencesKey("local_username")
+    private val SUPABASE_USER_ID_KEY = stringPreferencesKey("supabase_user_id")
+    private val SUPABASE_USERNAME_KEY = stringPreferencesKey("supabase_username")
     private val DATABASE_MODE_KEY = stringPreferencesKey("database_mode")
     private val MUST_CHANGE_PASSWORD_KEY = booleanPreferencesKey("must_change_password")
     private val SUPABASE_TOKEN_KEY = stringPreferencesKey("supabase_token")
     private val SERVER_PORT_KEY = intPreferencesKey("server_port")
+    private val ACCENT_KEY = stringPreferencesKey("obsidian_accent")
 
     companion object {
         const val DEFAULT_SERVER_PORT = 8080
@@ -59,18 +64,38 @@ class UserManager(
                 prefs.remove(USERNAME_KEY)
                 prefs.remove(MUST_CHANGE_PASSWORD_KEY)
                 prefs.remove(SUPABASE_TOKEN_KEY)
+                prefs.remove(SUPABASE_USER_ID_KEY)
+                prefs.remove(SUPABASE_USERNAME_KEY)
             }
         }
     }
 
     fun isInternetAvailable(): Boolean = NetworkUtils.isInternetAvailable(context)
 
+    private fun parseMode(modeStr: String?): DatabaseMode {
+        return try {
+            if (modeStr.isNullOrBlank()) DatabaseMode.LOCAL else DatabaseMode.valueOf(modeStr)
+        } catch (_: Exception) {
+            DatabaseMode.LOCAL
+        }
+    }
+
     val loggedInUserId: Flow<String?> = context.dataStore.data.map { prefs ->
-        prefs[USER_ID_KEY]
+        val sessionId = prefs[USER_ID_KEY]
+        if (sessionId.isNullOrBlank()) return@map null
+        when (parseMode(prefs[DATABASE_MODE_KEY])) {
+            DatabaseMode.SUPABASE -> prefs[SUPABASE_USER_ID_KEY] ?: sessionId
+            DatabaseMode.LOCAL -> prefs[LOCAL_USER_ID_KEY] ?: sessionId
+        }
     }
 
     val currentUsername: Flow<String?> = context.dataStore.data.map { prefs ->
-        prefs[USERNAME_KEY]
+        val sessionId = prefs[USER_ID_KEY]
+        if (sessionId.isNullOrBlank()) return@map null
+        when (parseMode(prefs[DATABASE_MODE_KEY])) {
+            DatabaseMode.SUPABASE -> prefs[SUPABASE_USERNAME_KEY] ?: prefs[USERNAME_KEY]
+            DatabaseMode.LOCAL -> prefs[LOCAL_USERNAME_KEY] ?: prefs[USERNAME_KEY]
+        }
     }
 
     val mustChangePassword: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -78,17 +103,22 @@ class UserManager(
     }
 
     val databaseMode: Flow<DatabaseMode> = context.dataStore.data.map { prefs ->
-        val modeStr = prefs[DATABASE_MODE_KEY] ?: DatabaseMode.LOCAL.name
-        try {
-            DatabaseMode.valueOf(modeStr)
-        } catch (_: Exception) {
-            DatabaseMode.LOCAL
-        }
+        parseMode(prefs[DATABASE_MODE_KEY])
     }
 
     val serverPort: Flow<Int> = context.dataStore.data.map { prefs ->
         val port = prefs[SERVER_PORT_KEY] ?: DEFAULT_SERVER_PORT
         if (port in MIN_SERVER_PORT..MAX_SERVER_PORT) port else DEFAULT_SERVER_PORT
+    }
+
+    val accentKey: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[ACCENT_KEY] ?: "blue"
+    }
+
+    suspend fun setAccentKey(key: String) {
+        context.dataStore.edit { prefs ->
+            prefs[ACCENT_KEY] = key
+        }
     }
 
     suspend fun setServerPort(port: Int) {
@@ -98,9 +128,79 @@ class UserManager(
         }
     }
 
+    suspend fun getEffectiveLocalUserId(): String? {
+        val prefs = context.dataStore.data.first()
+        val storedLocalId = prefs[LOCAL_USER_ID_KEY]
+        if (!storedLocalId.isNullOrBlank() && logDao.getUserById(storedLocalId) != null) {
+            return storedLocalId
+        }
+        return resolveLocalUserId(
+            preferredUsername = prefs[USERNAME_KEY],
+            fallbackUserId = prefs[USER_ID_KEY]
+        )
+    }
+
+    suspend fun getEffectiveSupabaseUserId(): String? {
+        val prefs = context.dataStore.data.first()
+        return prefs[SUPABASE_USER_ID_KEY] ?: prefs[USER_ID_KEY]
+    }
+
+    suspend fun resolveLocalUserId(
+        preferredUsername: String? = null,
+        fallbackUserId: String? = null
+    ): String? {
+        val prefs = context.dataStore.data.first()
+        val storedLocalId = prefs[LOCAL_USER_ID_KEY]
+        if (!storedLocalId.isNullOrBlank() && logDao.getUserById(storedLocalId) != null) {
+            return storedLocalId
+        }
+
+        val allUsers = logDao.getAllUsers().first()
+        val localPasswordUsers = allUsers.filter { it.passwordHash.isNotBlank() }
+
+        if (!preferredUsername.isNullOrBlank()) {
+            val matchingLocal = localPasswordUsers.find {
+                it.username.equals(preferredUsername.trim(), ignoreCase = true)
+            }
+            if (matchingLocal != null) {
+                return matchingLocal.id
+            }
+        }
+
+        val primaryLogOwnerId = logDao.getPrimaryLogOwnerUserId()
+        if (!primaryLogOwnerId.isNullOrBlank() && logDao.getUserById(primaryLogOwnerId) != null) {
+            return primaryLogOwnerId
+        }
+
+        val firstLocalUser = localPasswordUsers.firstOrNull()
+        if (firstLocalUser != null) {
+            return firstLocalUser.id
+        }
+
+        return fallbackUserId
+    }
+
     suspend fun setDatabaseMode(mode: DatabaseMode) {
         if (mode == DatabaseMode.LOCAL) {
             supabaseLogService.clearWorkspaceError()
+            val prefs = context.dataStore.data.first()
+            val isLoggedIn = !prefs[USER_ID_KEY].isNullOrBlank()
+            if (isLoggedIn) {
+                val resolvedId = resolveLocalUserId(
+                    preferredUsername = prefs[USERNAME_KEY],
+                    fallbackUserId = prefs[USER_ID_KEY]
+                )
+                if (!resolvedId.isNullOrBlank()) {
+                    val resolvedUser = logDao.getUserById(resolvedId)
+                    seedLocalDefaultsIfEmpty(resolvedId)
+                    context.dataStore.edit { editPrefs ->
+                        editPrefs[LOCAL_USER_ID_KEY] = resolvedId
+                        editPrefs[LOCAL_USERNAME_KEY] = resolvedUser?.username ?: (prefs[USERNAME_KEY] ?: "user")
+                        editPrefs[DATABASE_MODE_KEY] = mode.name
+                    }
+                    return
+                }
+            }
         }
         context.dataStore.edit { prefs ->
             prefs[DATABASE_MODE_KEY] = mode.name
@@ -140,7 +240,8 @@ class UserManager(
                 userId = remoteUser.id,
                 username = remoteUser.username,
                 mustChangePassword = remoteUser.mustChangePassword,
-                supabaseToken = currentToken
+                supabaseToken = currentToken,
+                mode = DatabaseMode.SUPABASE
             )
         } else if (!supabaseLogService.hasActiveSession()) {
             // Session was rejected by lb_me as expired/invalid; ensure local state is cleared.
@@ -204,7 +305,8 @@ class UserManager(
                             userId = remoteUser.id,
                             username = remoteUser.username,
                             mustChangePassword = remoteUser.mustChangePassword,
-                            supabaseToken = result.sessionToken
+                            supabaseToken = result.sessionToken,
+                            mode = DatabaseMode.SUPABASE
                         )
                         Pair(true, null)
                     }
@@ -221,7 +323,12 @@ class UserManager(
 
             if (user != null && PasswordUtils.checkPassword(passwordPlain, user.passwordHash)) {
                 seedLocalDefaultsIfEmpty(user.id)
-                saveSession(user.id, user.username, user.mustChangePassword)
+                saveSession(
+                    userId = user.id,
+                    username = user.username,
+                    mustChangePassword = user.mustChangePassword,
+                    mode = DatabaseMode.LOCAL
+                )
                 Pair(true, null)
             } else {
                 Pair(false, "Invalid username or password")
@@ -286,7 +393,12 @@ class UserManager(
             )
             logDao.insertUser(adminUser)
             seedLocalDefaultsIfEmpty(adminUser.id)
-            saveSession(adminUser.id, adminUser.username, false)
+            saveSession(
+                userId = adminUser.id,
+                username = adminUser.username,
+                mustChangePassword = false,
+                mode = DatabaseMode.LOCAL
+            )
             Pair(true, null)
         } catch (e: Exception) {
             Pair(false, e.localizedMessage ?: "Failed to initialize local admin")
@@ -402,17 +514,25 @@ class UserManager(
         userId: String,
         username: String,
         mustChangePassword: Boolean,
-        supabaseToken: String? = null
+        supabaseToken: String? = null,
+        mode: DatabaseMode = DatabaseMode.LOCAL
     ) {
         context.dataStore.edit { prefs ->
             prefs[USER_ID_KEY] = userId
             prefs[USERNAME_KEY] = username
             prefs[MUST_CHANGE_PASSWORD_KEY] = mustChangePassword
-            if (!supabaseToken.isNullOrBlank()) {
-                prefs[SUPABASE_TOKEN_KEY] = supabaseToken
+            if (mode == DatabaseMode.SUPABASE || !supabaseToken.isNullOrBlank()) {
+                prefs[SUPABASE_USER_ID_KEY] = userId
+                prefs[SUPABASE_USERNAME_KEY] = username
+                if (!supabaseToken.isNullOrBlank()) {
+                    prefs[SUPABASE_TOKEN_KEY] = supabaseToken
+                }
+            } else {
+                prefs[LOCAL_USER_ID_KEY] = userId
+                prefs[LOCAL_USERNAME_KEY] = username
             }
             if (!prefs.contains(DATABASE_MODE_KEY)) {
-                prefs[DATABASE_MODE_KEY] = DatabaseMode.LOCAL.name
+                prefs[DATABASE_MODE_KEY] = mode.name
             }
         }
     }
@@ -424,6 +544,8 @@ class UserManager(
             prefs.remove(USERNAME_KEY)
             prefs.remove(MUST_CHANGE_PASSWORD_KEY)
             prefs.remove(SUPABASE_TOKEN_KEY)
+            prefs.remove(SUPABASE_USER_ID_KEY)
+            prefs.remove(SUPABASE_USERNAME_KEY)
         }
     }
 }

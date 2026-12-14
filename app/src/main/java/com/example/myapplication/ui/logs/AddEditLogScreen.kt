@@ -36,6 +36,9 @@ import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.model.LogEntry
 import com.example.myapplication.data.model.Tag
 import com.example.myapplication.util.FileUtils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 private val TAG_COLOR_PALETTE = listOf(
@@ -82,13 +85,23 @@ fun AddEditLogScreen(
 
     var pinned by remember(existingLog) { mutableStateOf(existingLog?.pinned ?: false) }
     var attachmentPath by remember(existingLog) { mutableStateOf(existingLog?.attachmentPath) }
+    var attachmentName by remember(existingLog) { mutableStateOf(existingLog?.attachmentName) }
+    var attachmentSize by remember(existingLog) { mutableStateOf(existingLog?.attachmentSize) }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (!isSupabaseMode) {
-            uri?.let {
-                attachmentPath = FileUtils.saveFileToInternal(context, it)
+        if (!isSupabaseMode && uri != null) {
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    FileUtils.saveFileToInternal(context, uri)
+                }
+                if (saved != null) {
+                    attachmentPath = saved.filePath
+                    attachmentName = saved.fileName
+                    attachmentSize = saved.fileSize
+                }
             }
         }
     }
@@ -479,7 +492,11 @@ fun AddEditLogScreen(
 
                         if (attachmentPath != null) {
                             IconButton(
-                                onClick = { attachmentPath = null },
+                                onClick = {
+                                    attachmentPath = null
+                                    attachmentName = null
+                                    attachmentSize = null
+                                },
                                 colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error)
                             ) {
                                 Icon(imageVector = Icons.Default.Delete, contentDescription = "Remove File")
@@ -488,16 +505,19 @@ fun AddEditLogScreen(
                     }
 
                     if (attachmentPath != null) {
+                        val displayFileName = attachmentName ?: attachmentPath?.substringAfterLast("/") ?: "Attachment"
                         Surface(
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(6.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
                         ) {
                             Text(
-                                text = "File: ${attachmentPath?.substringAfterLast("/")}",
+                                text = "File: $displayFileName",
                                 color = MaterialTheme.colorScheme.primary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -538,7 +558,14 @@ fun AddEditLogScreen(
                         val effectiveAttachmentName = if (isSupabaseMode) {
                             existingLog?.attachmentName
                         } else {
-                            attachmentPath?.substringAfterLast("/") ?: existingLog?.attachmentName
+                            attachmentName
+                                ?: attachmentPath?.substringAfterLast("/")
+                                ?: existingLog?.attachmentName
+                        }
+                        val effectiveAttachmentSize = if (isSupabaseMode) {
+                            existingLog?.attachmentSize
+                        } else {
+                            attachmentSize ?: existingLog?.attachmentSize
                         }
                         val log = LogEntry(
                             id = logId ?: UUID.randomUUID().toString(),
@@ -548,7 +575,7 @@ fun AddEditLogScreen(
                             pinned = pinned,
                             attachmentName = effectiveAttachmentName,
                             attachmentPath = effectiveAttachmentPath,
-                            attachmentSize = existingLog?.attachmentSize,
+                            attachmentSize = effectiveAttachmentSize,
                             createdAt = existingLog?.createdAt ?: now,
                             updatedAt = now
                         )

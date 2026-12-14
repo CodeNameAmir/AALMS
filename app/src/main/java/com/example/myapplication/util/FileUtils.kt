@@ -2,24 +2,165 @@ package com.example.myapplication.util
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.Locale
+
+data class SavedAttachment(
+    val fileName: String,
+    val filePath: String,
+    val fileSize: Long
+)
 
 object FileUtils {
-    fun saveFileToInternal(context: Context, uri: Uri): String? {
-        return try {
-            val contentResolver = context.contentResolver
-            val fileName = "attach_${System.currentTimeMillis()}"
-            val file = File(context.filesDir, fileName)
-            contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(file).use { output ->
-                    input.copyTo(output)
+    private const val MAX_FILE_NAME_LENGTH = 180
+    private val INVALID_FILENAME_CHARS = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F\\u007F]")
+    private val LEGACY_ATTACH_REGEX = Regex("^attach_\\d+_(.+)$")
+
+    fun sanitizeFileName(rawName: String?): String {
+        val baseOnly = rawName
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.replace(INVALID_FILENAME_CHARS, "_")
+            ?.trim()
+            ?.trimEnd('.')
+            ?.trim()
+            ?: ""
+
+        if (baseOnly.isEmpty() || baseOnly == "." || baseOnly == "..") {
+            return "attachment"
+        }
+
+        if (baseOnly.length <= MAX_FILE_NAME_LENGTH) {
+            return baseOnly
+        }
+
+        val lastDot = baseOnly.lastIndexOf('.')
+        return if (lastDot > 0) {
+            val ext = baseOnly.substring(lastDot)
+            val maxStemLen = (MAX_FILE_NAME_LENGTH - ext.length).coerceAtLeast(16)
+            baseOnly.substring(0, lastDot.coerceAtMost(maxStemLen)).trimEnd() + ext
+        } else {
+            baseOnly.take(MAX_FILE_NAME_LENGTH).trimEnd()
+        }
+    }
+
+    fun splitFileName(fileName: String): Pair<String, String> {
+        val lastDot = fileName.lastIndexOf('.')
+        return if (lastDot > 0 && lastDot < fileName.length - 1) {
+            fileName.substring(0, lastDot) to fileName.substring(lastDot)
+        } else {
+            fileName to ""
+        }
+    }
+
+    fun createUniqueFile(directory: File, desiredName: String): File {
+        if (!directory.exists()) {
+            directory.mkdirs()
+        }
+        val cleanName = sanitizeFileName(desiredName)
+        val (stem, ext) = splitFileName(cleanName)
+        val baseCanonical = directory.canonicalFile.toPath()
+
+        var candidate = File(directory, cleanName)
+        var counter = 1
+        while (candidate.exists()) {
+            candidate = File(directory, "$stem ($counter)$ext")
+            counter++
+        }
+
+        require(candidate.canonicalFile.toPath().startsWith(baseCanonical)) {
+            "Resolved attachment path escapes target directory"
+        }
+        return candidate
+    }
+
+    fun resolveOriginalFileName(context: Context, uri: Uri): String {
+        val contentResolver = context.contentResolver
+        var displayName: String? = null
+
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        displayName = cursor.getString(idx)
+                    }
                 }
             }
-            file.absolutePath
+        } catch (_: Exception) {
+            // Fall back to URI segment
+        }
+
+        if (displayName.isNullOrBlank()) {
+            displayName = uri.lastPathSegment?.substringAfterLast('/')
+        }
+
+        var sanitized = sanitizeFileName(displayName)
+        val (_, existingExt) = splitFileName(sanitized)
+        if (existingExt.isEmpty()) {
+            val mimeType = try {
+                contentResolver.getType(uri)
+            } catch (_: Exception) {
+                null
+            }
+            val inferredExt = mimeType?.let {
+                MimeTypeMap.getSingleton().getExtensionFromMimeType(it)
+            }
+            if (!inferredExt.isNullOrBlank()) {
+                sanitized = "$sanitized.$inferredExt"
+            }
+        }
+        return sanitized
+    }
+
+    fun saveFileToInternal(context: Context, uri: Uri): SavedAttachment? {
+        return try {
+            val contentResolver = context.contentResolver
+            val originalName = resolveOriginalFileName(context, uri)
+            contentResolver.openInputStream(uri)?.use { input ->
+                saveStreamToInternal(context.filesDir, originalName, input)
+            }
         } catch (e: Exception) {
             e.printStackTrace()
             null
         }
+    }
+
+    fun saveStreamToInternal(directory: File, originalFileName: String?, input: InputStream): SavedAttachment {
+        val cleanName = sanitizeFileName(originalFileName)
+        val destFile = createUniqueFile(directory, cleanName)
+        FileOutputStream(destFile).use { output ->
+            input.copyTo(output)
+        }
+        return SavedAttachment(
+            fileName = destFile.name,
+            filePath = destFile.absolutePath,
+            fileSize = destFile.length()
+        )
+    }
+
+    fun resolveLegacyDisplayName(storedFileName: String, attachmentName: String? = null): String {
+        val cleanStored = storedFileName.substringAfterLast('/')
+        val legacyMatch = LEGACY_ATTACH_REGEX.matchEntire(cleanStored)
+        if (legacyMatch != null) {
+            return legacyMatch.groupValues[1]
+        }
+        if (!attachmentName.isNullOrBlank()) {
+            return attachmentName
+        }
+        return cleanStored
+    }
+
+    fun getMimeType(fileName: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        if (ext.isNotEmpty()) {
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            if (!mime.isNullOrBlank()) return mime
+        }
+        return "application/octet-stream"
     }
 }

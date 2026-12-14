@@ -29,9 +29,11 @@ import com.example.myapplication.ui.logs.AddEditLogScreen
 import com.example.myapplication.ui.logs.LogListScreen
 import com.example.myapplication.ui.logs.LogViewModel
 import com.example.myapplication.ui.logs.LogViewModelFactory
+import com.example.myapplication.ui.logs.ServerToolsScreen
 import com.example.myapplication.ui.stats.StatsScreen
 import com.example.myapplication.ui.stats.StatsViewModel
 import com.example.myapplication.ui.stats.StatsViewModelFactory
+import com.example.myapplication.ui.theme.ObsidianAccent
 import com.example.myapplication.ui.theme.MyApplicationTheme
 
 class MainActivity : ComponentActivity() {
@@ -55,12 +57,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MyApplicationTheme {
+            val accentTheme by logViewModel.accentTheme.collectAsState()
+            MyApplicationTheme(darkTheme = true, accent = accentTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    LogManagerApp(logViewModel, statsViewModel, authViewModel)
+                    LogManagerApp(logViewModel, statsViewModel, authViewModel, accentTheme)
                 }
             }
         }
@@ -71,7 +74,8 @@ class MainActivity : ComponentActivity() {
 fun LogManagerApp(
     logViewModel: LogViewModel,
     statsViewModel: StatsViewModel,
-    authViewModel: AuthViewModel
+    authViewModel: AuthViewModel,
+    accentTheme: ObsidianAccent
 ) {
     val navController = rememberNavController()
     val userId by authViewModel.loggedInUserId.collectAsState()
@@ -93,6 +97,7 @@ fun LogManagerApp(
             composable("login") {
                 LoginScreen(
                     viewModel = authViewModel,
+                    accent = accentTheme,
                     onLoginSuccess = {
                         navController.navigate("logs") {
                             popUpTo("login") { inclusive = true }
@@ -103,10 +108,13 @@ fun LogManagerApp(
             composable("logs") {
                 LogListScreen(
                     viewModel = logViewModel,
-                    onAddLogClick = { navController.navigate("add_log") },
-                    onLogClick = { logWithCat ->
-                        navController.navigate("edit_log/${logWithCat.log.id}")
-                    },
+                    onToolsClick = { navController.navigate("server_tools") }
+                )
+            }
+            composable("server_tools") {
+                ServerToolsScreen(
+                    viewModel = logViewModel,
+                    onBack = { navController.popBackStack() },
                     onStatsClick = { navController.navigate("stats") }
                 )
             }
@@ -138,7 +146,7 @@ fun LogManagerApp(
         if (loading) {
             Dialog(onDismissRequest = {}) {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     shape = RoundedCornerShape(16.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
                 ) {
