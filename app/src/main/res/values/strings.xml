@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">Logbook</string>
+    <string name="qs_tile_server_label">Logbook Server</string>
+    <string name="qs_tile_subtitle_stopped">Stopped</string>
+    <string name="qs_tile_subtitle_starting">Starting…</string>
+    <string name="qs_tile_subtitle_error">Start failed</string>
+    <string name="qs_tile_add_title">Quick Panel Tile</string>
+    <string name="qs_tile_add_subtitle">Pin 1-tap server toggle to Quick Settings</string>
 </resources>

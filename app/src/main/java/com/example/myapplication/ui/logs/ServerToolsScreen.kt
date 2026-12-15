@@ -1,7 +1,11 @@
 package com.example.myapplication.ui.logs
 
 import android.Manifest
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,15 +34,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.myapplication.R
 import com.example.myapplication.data.model.Category
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.model.Tag
 import com.example.myapplication.service.LogServerService
+import com.example.myapplication.service.LogServerTileService
 import com.example.myapplication.ui.theme.GeistFontFamily
 import com.example.myapplication.ui.theme.ObsidianAccent
 import com.example.myapplication.ui.theme.SpaceGroteskFontFamily
@@ -550,6 +557,65 @@ fun ServerToolsScreen(
                                     )
                                 }
                             }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+
+                            // Quick Settings Tile row
+                            Surface(
+                                onClick = {
+                                    requestAddQuickSettingsTile(context) { message, isError ->
+                                        viewModel.showToast(message, isError = isError)
+                                    }
+                                },
+                                color = Color.Transparent,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("menu_add_quick_tile")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DashboardCustomize,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = stringResource(R.string.qs_tile_add_title),
+                                                fontFamily = GeistFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.qs_tile_add_subtitle),
+                                                fontFamily = GeistFontFamily,
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.AddCircleOutline,
+                                        contentDescription = stringResource(R.string.qs_tile_add_title),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -924,3 +990,36 @@ private fun HubTileButton(
         }
     }
 }
+
+private fun requestAddQuickSettingsTile(
+    context: Context,
+    onResult: (message: String, isError: Boolean) -> Unit
+) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val statusBarManager = context.getSystemService(StatusBarManager::class.java)
+        if (statusBarManager == null) {
+            onResult("Quick Settings manager unavailable", true)
+            return
+        }
+        statusBarManager.requestAddTileService(
+            ComponentName(context, LogServerTileService::class.java),
+            context.getString(R.string.qs_tile_server_label),
+            Icon.createWithResource(context, R.drawable.ic_notification_logbook),
+            ContextCompat.getMainExecutor(context)
+        ) { result ->
+            when (result) {
+                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
+                    onResult("Added to Quick Panel", false)
+                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
+                    onResult("Already in Quick Panel", false)
+                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED ->
+                    onResult("Tile was not added", false)
+                else ->
+                    onResult("Open Quick Settings -> Edit to add Logbook Server", false)
+            }
+        }
+    } else {
+        onResult("Open Quick Settings -> Edit -> drag \"Logbook Server\"", false)
+    }
+}
+

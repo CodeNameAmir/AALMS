@@ -1,6 +1,8 @@
 package com.example.myapplication
 
+import android.content.Intent
 import android.os.Bundle
+import android.service.quicksettings.TileService
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,16 +14,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.myapplication.service.LogServerService
+import com.example.myapplication.service.LogServerTileService
 import com.example.myapplication.ui.auth.AuthViewModel
 import com.example.myapplication.ui.auth.AuthViewModelFactory
 import com.example.myapplication.ui.auth.LoginScreen
@@ -53,9 +60,12 @@ class MainActivity : ComponentActivity() {
         AuthViewModelFactory(app.userManager, app.databaseManager)
     }
 
+    private var openServerToolsFromTile by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleTileIntent(intent)
         setContent {
             val accentTheme by logViewModel.accentTheme.collectAsState()
             MyApplicationTheme(darkTheme = true, accent = accentTheme) {
@@ -63,9 +73,38 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    LogManagerApp(logViewModel, statsViewModel, authViewModel, accentTheme)
+                    LogManagerApp(
+                        logViewModel = logViewModel,
+                        statsViewModel = statsViewModel,
+                        authViewModel = authViewModel,
+                        accentTheme = accentTheme,
+                        openServerToolsFromTile = openServerToolsFromTile,
+                        onConsumedTileNav = { openServerToolsFromTile = false }
+                    )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleTileIntent(intent)
+    }
+
+    private fun handleTileIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(LogServerTileService.EXTRA_START_SERVER_FROM_TILE, false)) {
+            intent.removeExtra(LogServerTileService.EXTRA_START_SERVER_FROM_TILE)
+            if (!LogServerService.isRunning) {
+                val startIntent = Intent(this, LogServerService::class.java).apply {
+                    action = LogServerService.ACTION_START
+                }
+                ContextCompat.startForegroundService(this, startIntent)
+            }
+        }
+        if (intent.action == TileService.ACTION_QS_TILE_PREFERENCES) {
+            openServerToolsFromTile = true
         }
     }
 }
@@ -75,7 +114,9 @@ fun LogManagerApp(
     logViewModel: LogViewModel,
     statsViewModel: StatsViewModel,
     authViewModel: AuthViewModel,
-    accentTheme: ObsidianAccent
+    accentTheme: ObsidianAccent,
+    openServerToolsFromTile: Boolean = false,
+    onConsumedTileNav: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val userId by authViewModel.loggedInUserId.collectAsState()
@@ -85,6 +126,15 @@ fun LogManagerApp(
         if (userId == null) {
             navController.navigate("login") {
                 popUpTo(0) { inclusive = true }
+            }
+        }
+    }
+
+    LaunchedEffect(userId, openServerToolsFromTile) {
+        if (userId != null && openServerToolsFromTile) {
+            onConsumedTileNav()
+            navController.navigate("server_tools") {
+                launchSingleTop = true
             }
         }
     }

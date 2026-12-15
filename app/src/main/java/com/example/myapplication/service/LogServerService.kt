@@ -1617,6 +1617,7 @@ class LogServerService : Service() {
                     _activePortFlow.value = resolvedPort
                     val ip = getLocalIpAddress() ?: "Unknown IP"
                     updateNotification("Server running at http://$ip:$resolvedPort")
+                    LogServerTileService.requestTileUpdate(applicationContext)
                 } catch (e: Exception) {
                     isRunning = false
                     _isRunningFlow.value = false
@@ -1627,6 +1628,7 @@ class LogServerService : Service() {
                     } catch (_: Exception) {
                     }
                     updateNotification("Server error (port $resolvedPort): ${e.message}")
+                    LogServerTileService.requestTileUpdate(applicationContext)
                 }
             }
         }
@@ -1667,6 +1669,7 @@ class LogServerService : Service() {
     override fun onDestroy() {
         isRunning = false
         _isRunningFlow.value = false
+        LogServerTileService.requestTileUpdate(applicationContext)
         try {
             server?.stop(500, 1000)
         } catch (_: Exception) {
