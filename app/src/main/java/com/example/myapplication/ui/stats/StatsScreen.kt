@@ -24,6 +24,7 @@ import com.example.myapplication.data.CategoryCount
 import com.example.myapplication.data.TagCount
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.ui.logs.parseColor
+import com.example.myapplication.ui.logs.resolveCategoryColor
 import com.example.myapplication.ui.theme.GeistFontFamily
 import com.example.myapplication.ui.theme.SpaceGroteskFontFamily
 import com.example.myapplication.ui.theme.SpaceMonoFontFamily
@@ -304,7 +305,7 @@ fun TagStatRow(tc: TagCount, total: Int) {
 @Composable
 fun CategoryStatRow(cc: CategoryCount, total: Int) {
     val progress = if (total > 0) (cc.count.toFloat() / total).coerceIn(0f, 1f) else 0f
-    val color = parseColor(cc.categoryColor)
+    val color = resolveCategoryColor(cc.categoryName, cc.categoryColor) ?: parseColor(cc.categoryColor)
 
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {

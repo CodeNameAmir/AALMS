@@ -18,8 +18,29 @@ import com.example.myapplication.util.PasswordUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
 
 private val Context.dataStore by preferencesDataStore(name = "user_prefs")
+
+@Serializable
+data class LocalApiToken(
+    val id: String,
+    val userId: String,
+    val name: String,
+    val tokenPrefix: String,
+    val tokenHash: String,
+    val createdAt: String,
+    val lastUsedAt: String? = null
+)
 
 class UserManager(
     private val context: Context,
@@ -38,6 +59,8 @@ class UserManager(
     private val SUPABASE_TOKEN_KEY = stringPreferencesKey("supabase_token")
     private val SERVER_PORT_KEY = intPreferencesKey("server_port")
     private val ACCENT_KEY = stringPreferencesKey("obsidian_accent")
+    private val LOCAL_API_TOKENS_KEY = stringPreferencesKey("local_api_tokens")
+    private val tokenJson = Json { ignoreUnknownKeys = true }
 
     companion object {
         const val DEFAULT_SERVER_PORT = 8080
@@ -547,5 +570,93 @@ class UserManager(
             prefs.remove(SUPABASE_USER_ID_KEY)
             prefs.remove(SUPABASE_USERNAME_KEY)
         }
+    }
+
+    private fun hashApiToken(raw: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun nowIsoUtc(): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        return sdf.format(Date())
+    }
+
+    private suspend fun readAllLocalApiTokens(): List<LocalApiToken> {
+        val raw = context.dataStore.data.first()[LOCAL_API_TOKENS_KEY] ?: return emptyList()
+        return try {
+            tokenJson.decodeFromString<List<LocalApiToken>>(raw)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun listLocalApiTokens(userId: String): List<LocalApiToken> {
+        return readAllLocalApiTokens().filter { it.userId == userId }
+    }
+
+    suspend fun createLocalApiToken(userId: String, name: String): Pair<LocalApiToken, String> {
+        val bytes = ByteArray(20)
+        SecureRandom().nextBytes(bytes)
+        val rawToken = "lb_" + bytes.joinToString("") { "%02x".format(it) }
+        val entry = LocalApiToken(
+            id = UUID.randomUUID().toString(),
+            userId = userId,
+            name = name.trim().ifBlank { "Webhook Token" },
+            tokenPrefix = rawToken.take(11) + "…",
+            tokenHash = hashApiToken(rawToken),
+            createdAt = nowIsoUtc(),
+            lastUsedAt = null
+        )
+        context.dataStore.edit { prefs ->
+            val current = try {
+                prefs[LOCAL_API_TOKENS_KEY]?.let { tokenJson.decodeFromString<List<LocalApiToken>>(it) } ?: emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            prefs[LOCAL_API_TOKENS_KEY] = tokenJson.encodeToString(listOf(entry) + current)
+        }
+        return entry to rawToken
+    }
+
+    suspend fun deleteLocalApiToken(userId: String, tokenId: String): Boolean {
+        var deleted = false
+        context.dataStore.edit { prefs ->
+            val current = try {
+                prefs[LOCAL_API_TOKENS_KEY]?.let { tokenJson.decodeFromString<List<LocalApiToken>>(it) } ?: emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val next = current.filterNot {
+                val match = it.id == tokenId && it.userId == userId
+                if (match) deleted = true
+                match
+            }
+            prefs[LOCAL_API_TOKENS_KEY] = tokenJson.encodeToString(next)
+        }
+        return deleted
+    }
+
+    suspend fun authenticateLocalApiToken(rawToken: String): LocalApiToken? {
+        val trimmed = rawToken.trim()
+        if (trimmed.isBlank()) return null
+        val targetHash = hashApiToken(trimmed)
+        val all = readAllLocalApiTokens()
+        val matched = all.find {
+            MessageDigest.isEqual(it.tokenHash.toByteArray(Charsets.UTF_8), targetHash.toByteArray(Charsets.UTF_8))
+        } ?: return null
+        val stamped = matched.copy(lastUsedAt = nowIsoUtc())
+        context.dataStore.edit { prefs ->
+            val current = try {
+                prefs[LOCAL_API_TOKENS_KEY]?.let { tokenJson.decodeFromString<List<LocalApiToken>>(it) } ?: emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val updated = current.map { if (it.id == matched.id) stamped else it }
+            prefs[LOCAL_API_TOKENS_KEY] = tokenJson.encodeToString(updated)
+        }
+        return stamped
     }
 }

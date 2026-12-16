@@ -232,17 +232,6 @@ header.top{
   margin:0; font-size:15.5px; font-weight:600; color:var(--text);
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
-.conn{
-  display:inline-flex; align-items:center; gap:6px;
-  font-size:11px; color:var(--muted);
-  padding:3px 9px; border:1px solid var(--border); border-radius:999px;
-  background:var(--bg-2); white-space:nowrap;
-}
-.conn .led{width:7px; height:7px; border-radius:50%; background:#52525b}
-.conn.ok .led{background:var(--green); box-shadow:0 0 6px rgba(34,197,94,.7)}
-.conn.bad .led{background:var(--red); box-shadow:0 0 6px rgba(239,68,68,.7)}
-.conn.reconnecting .led{background:var(--yellow); animation:blink 1s infinite}
-@keyframes blink{50%{opacity:.3}}
 
 .toolbar{
   display:flex; align-items:center; gap:8px; flex-wrap:nowrap;
@@ -292,6 +281,9 @@ main.workspace{
 .filter-pin-btn{
   height:36px; padding:0 12px; gap:6px;
 }
+.filter-refresh-btn{
+  height:36px; padding:0 12px; gap:6px;
+}
 
 /* Bulk Bar */
 .bulk-bar{
@@ -301,6 +293,12 @@ main.workspace{
   border-radius:10px; font-size:13px;
 }
 .bulk-bar-actions{display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+.bulk-bar-select{
+  height:28px; padding:0 8px; font-size:12px; border-radius:6px;
+  background:var(--bg-3); border:1px solid var(--border-2); color:var(--text-soft);
+  max-width:165px; cursor:pointer;
+}
+.bulk-bar-select:hover{background:var(--hover); border-color:var(--hover-border); color:var(--text)}
 
 /* Table Panel */
 .panel{
@@ -407,14 +405,154 @@ tr.new-row{animation:flash .8s ease}
 }
 
 .manage-list{
-  display:flex; flex-direction:column; gap:8px; max-height:220px; overflow-y:auto;
-  margin-top:14px; padding-top:12px; border-top:1px solid var(--border);
+  display:flex; flex-direction:column; gap:8px; max-height:240px; overflow-y:auto;
+  margin-top:12px; padding-top:12px; border-top:1px solid var(--border);
 }
 .manage-item{
   display:flex; align-items:center; justify-content:space-between; gap:8px;
   padding:8px 10px; border-radius:8px; background:var(--bg-3); border:1px solid var(--border);
 }
-.manage-item-left{display:flex; align-items:center; gap:8px; font-size:13px; font-weight:500}
+.manage-item-left{display:flex; align-items:center; gap:8px; font-size:13px; font-weight:500; min-width:0}
+.tag-dot{width:9px; height:9px; border-radius:50%; flex-shrink:0; display:inline-block}
+.count-pill{
+  font-size:11px; color:var(--muted); padding:1px 6px; border-radius:999px;
+  background:var(--bg-2); border:1px solid var(--border); font-variant-numeric:tabular-nums;
+}
+
+/* Unified Workspace Settings Modal */
+#settingsModal .modal.lg{max-width:700px; border-radius:14px}
+#settingsModal .modal-head{padding:18px 22px}
+#settingsModal .modal-head h3{font-size:17px; font-weight:600}
+#settingsModal .modal-body{padding:20px 22px 24px}
+
+.settings-tabs-wrap{padding:16px 22px 0; background:var(--bg-2)}
+.settings-tabs{
+  display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:4px;
+  padding:4px; background:var(--bg); border:1px solid var(--border);
+  border-radius:10px; overflow-x:auto;
+}
+.settings-tab{
+  display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  padding:8px 10px; background:transparent; border:1px solid transparent;
+  border-radius:7px; color:var(--muted); font-size:12.5px; font-weight:500;
+  white-space:nowrap; transition:background .15s, color .15s, border-color .15s;
+}
+.settings-tab:hover{color:var(--text)}
+.settings-tab.active{
+  background:var(--bg-3); border-color:var(--border-2); color:var(--text); font-weight:600;
+}
+.settings-summary-card{
+  display:flex; align-items:center; justify-content:space-between; gap:16px;
+  padding:14px 16px; border-radius:10px;
+  background:var(--bg); border:1px solid var(--border); margin-bottom:18px;
+}
+.settings-summary-label{font-size:12px; color:var(--muted); margin-bottom:4px}
+.settings-summary-val{font-size:14px; font-weight:600; color:var(--text)}
+.settings-summary-mono{
+  font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size:13.5px; color:var(--text-soft);
+}
+.settings-block{margin-bottom:20px}
+.settings-block:last-child{margin-bottom:0}
+.settings-block-title{font-size:13.5px; font-weight:600; color:var(--text); margin:0 0 8px}
+.settings-block-sub{font-size:12.5px; color:var(--muted); margin:0; line-height:1.45}
+.settings-divider{border:none; border-top:1px solid var(--border); margin:20px 0}
+.settings-card{
+  background:var(--bg); border:1px solid var(--border); border-radius:10px;
+  padding:16px;
+}
+.settings-field{margin-bottom:14px}
+.settings-field:last-child{margin-bottom:0}
+.settings-field label{
+  display:block; font-size:12.5px; color:var(--muted); margin-bottom:6px; font-weight:500;
+}
+.settings-field input, .settings-field select, .settings-field textarea{
+  width:100%; background:var(--bg); border:1px solid var(--border); border-radius:8px;
+}
+.settings-field textarea{
+  font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12.5px;
+  min-height:84px; line-height:1.5; resize:vertical;
+}
+.settings-section{
+  background:var(--bg); border:1px solid var(--border); border-radius:10px;
+  padding:15px; margin-bottom:16px;
+}
+.settings-section:last-child{margin-bottom:0}
+.settings-section-title{
+  font-size:13.5px; font-weight:600; color:var(--text); margin:0 0 4px;
+}
+.settings-section-desc{
+  font-size:12.5px; color:var(--muted); margin:0 0 12px; line-height:1.45;
+}
+.taxonomy-head{
+  display:flex; align-items:flex-start; justify-content:space-between; gap:12px;
+  margin-bottom:12px;
+}
+.taxonomy-title{font-size:14px; font-weight:600; color:var(--text); margin:0 0 3px}
+.taxonomy-title .count{color:var(--muted); font-weight:500}
+.taxonomy-inline-form{
+  background:var(--bg); border:1px solid var(--border-2); border-radius:10px;
+  padding:14px; margin-bottom:12px;
+}
+.taxonomy-list-box{
+  background:var(--bg); border:1px solid var(--border); border-radius:10px;
+  overflow:hidden;
+}
+.taxonomy-row{
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding:11px 14px; border-bottom:1px solid var(--border);
+  transition:background .12s;
+}
+.taxonomy-row:last-child{border-bottom:none}
+.taxonomy-row:hover{background:var(--row-hover)}
+.taxonomy-row-left{display:flex; align-items:center; gap:10px; min-width:0}
+.taxonomy-dot{width:10px; height:10px; border-radius:50%; flex-shrink:0}
+.taxonomy-name{font-size:13.5px; font-weight:500; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.taxonomy-tag-name{
+  font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size:13px; font-weight:500; color:var(--text);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.taxonomy-tag-name .hash{font-weight:700}
+.taxonomy-count{
+  font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size:12px; color:var(--muted); white-space:nowrap; flex-shrink:0;
+}
+.taxonomy-row-actions{display:flex; align-items:center; gap:4px; flex-shrink:0}
+.icon-action-btn{
+  width:30px; height:30px; padding:0; border:none; border-radius:7px;
+  background:transparent; color:var(--muted);
+  display:inline-flex; align-items:center; justify-content:center;
+}
+.icon-action-btn:hover{background:var(--hover); color:var(--text)}
+.icon-action-btn.danger{color:var(--danger-text)}
+.icon-action-btn.danger:hover{background:var(--danger-bg); color:#fff}
+.file-picker-row{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.file-picker-name{font-size:12.5px; color:var(--muted)}
+.import-submit-row{display:flex; justify-content:flex-end; margin-top:14px}
+.code-box{
+  background:var(--bg); border:1px solid var(--border); border-radius:8px;
+  padding:10px 12px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size:12px; color:var(--text-soft); white-space:pre-wrap; word-break:break-all;
+}
+.endpoint-row{
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  padding:7px 0; border-bottom:1px solid var(--border); font-size:12.5px;
+}
+.endpoint-row:last-child{border-bottom:none}
+.method-badge{
+  display:inline-block; min-width:54px; text-align:center; padding:2px 6px;
+  border-radius:5px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size:11px; font-weight:700; background:rgba(59,130,246,.15); color:var(--link);
+}
+.token-reveal-box{
+  background:rgba(16,185,129,.1); border:1px solid rgba(16,185,129,.35);
+  border-radius:8px; padding:10px 12px; margin-bottom:12px;
+}
+@media (max-width: 680px){
+  .settings-tabs{display:flex}
+  .settings-summary-card{flex-direction:column; align-items:flex-start; gap:8px}
+}
 
 .actions{position:relative; display:inline-block}
 .actions-menu-btn{
@@ -602,16 +740,23 @@ tr.new-row{animation:flash .8s ease}
 .import-result .warn{color:var(--yellow)}
 .import-result .err{color:var(--red)}
 
-.theme-grid{display:grid; grid-template-columns:repeat(auto-fill, minmax(130px, 1fr)); gap:10px}
+.theme-grid{display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px}
 .theme-card{
-  border:1px solid var(--border); background:var(--bg-3); border-radius:10px;
-  padding:10px; cursor:pointer; text-align:center;
+  border:1px solid var(--border); background:var(--bg); border-radius:9px;
+  padding:10px 11px; cursor:pointer; text-align:left;
+  transition:border-color .15s, background .15s;
 }
-.theme-card:hover{border-color:var(--accent)}
-.theme-card.active{border-color:var(--accent); box-shadow:0 0 0 2px var(--accent)}
-.theme-preview{display:flex; border-radius:6px; overflow:hidden; border:1px solid var(--border); margin-bottom:8px; height:36px}
+.theme-card:hover{border-color:var(--border-2)}
+.theme-card.active{border-color:var(--accent); box-shadow:0 0 0 1px var(--accent)}
+.theme-preview{
+  display:flex; border-radius:5px; overflow:hidden; border:1px solid var(--border);
+  margin-bottom:8px; height:18px;
+}
 .theme-preview span{flex:1}
-.theme-name{font-size:13px; font-weight:600}
+.theme-name{font-size:12.5px; font-weight:500; color:var(--text)}
+@media (max-width: 560px){
+  .theme-grid{grid-template-columns:repeat(2, minmax(0, 1fr))}
+}
 
 .db-card{
   border:1px solid var(--border); background:var(--bg-3);
@@ -796,50 +941,21 @@ tr.new-row{animation:flash .8s ease}
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></svg>
         </button>
         <h1 class="view-title" id="viewTitle">All Logs</h1>
-        <span id="connStatus" class="conn" title="Live sync status">
-          <span class="led"></span>
-          <span class="txt">connecting…</span>
-        </span>
       </div>
 
       <div class="toolbar">
         <button type="button" class="btn btn-primary" id="btnAddLog">
           <span>+</span><span>Add Log</span>
         </button>
-        <button type="button" class="btn refresh-btn" id="btnRefreshLogs" title="Refresh logs" aria-label="Refresh logs">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
-          <span class="btn-label">Refresh</span>
-        </button>
-        <button type="button" class="btn" id="btnAddCategory" title="New Category">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
-          <span class="btn-label">Category</span>
-        </button>
-        <div class="dropdown">
-          <button type="button" class="btn" id="btnData">
-            <span>Data</span>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
-          <div class="dropdown-menu" id="dataMenu">
-            <button type="button" id="menuImportCSV">Import CSV</button>
-            <button type="button" id="menuImportJSON">Import JSON</button>
-            <hr>
-            <button type="button" id="menuExportCSV">Export CSV</button>
-            <button type="button" id="menuExportJSON">Export JSON</button>
-            <hr>
-            <button type="button" id="menuDataDbSync">Database &amp; Sync…</button>
-          </div>
-        </div>
         <div class="dropdown">
           <button type="button" class="user-dropdown-btn" id="btnUserMenu">
             <span id="userName">user</span>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
           </button>
           <div class="dropdown-menu" id="userMenu">
-            <button type="button" id="menuDbMode">Database: <span id="menuDbModeLabel">Local</span></button>
-            <button type="button" id="menuManageTags">Manage Tags</button>
+            <button type="button" id="menuSettings">Settings</button>
             <button type="button" id="menuAdminUsers" class="hidden">Manage Users (Admin)</button>
             <button type="button" id="menuChangePassword">Change Password</button>
-            <button type="button" id="menuTheme">Theme</button>
             <hr>
             <button type="button" id="menuLogout" class="danger">Logout</button>
           </div>
@@ -869,6 +985,10 @@ tr.new-row{animation:flash .8s ease}
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
             <span>Pinned</span>
           </button>
+          <button type="button" class="btn filter-refresh-btn refresh-btn" id="btnRefreshLogs" title="Refresh logs" aria-label="Refresh logs">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+            <span>Refresh</span>
+          </button>
           <button type="button" class="btn btn-sm hidden" id="btnClearFilters">Clear</button>
         </div>
 
@@ -876,6 +996,15 @@ tr.new-row{animation:flash .8s ease}
           <span><strong id="bulkCount">0</strong> selected</span>
           <div class="bulk-bar-actions">
             <button type="button" class="btn btn-sm" id="bulkPinBtn">Toggle Pin</button>
+            <select id="bulkCategorySelect" class="bulk-bar-select" aria-label="Set category for selected logs">
+              <option value="">Set category…</option>
+            </select>
+            <select id="bulkTagSelect" class="bulk-bar-select" aria-label="Add tag to selected logs">
+              <option value="">Add tag…</option>
+            </select>
+            <button type="button" class="btn btn-sm" id="bulkCopyBtn">Copy</button>
+            <button type="button" class="btn btn-sm" id="bulkExportJsonBtn">Export JSON</button>
+            <button type="button" class="btn btn-sm" id="bulkExportCsvBtn">Export CSV</button>
             <button type="button" class="btn btn-sm btn-danger" id="bulkDeleteBtn">Delete Selected</button>
             <button type="button" class="btn btn-sm" id="bulkClearBtn">Deselect</button>
           </div>
@@ -1014,103 +1143,316 @@ tr.new-row{animation:flash .8s ease}
   </div>
 </div>
 
-<!-- CATEGORY MODAL -->
-<div class="modal-backdrop" id="catModal">
-  <div class="modal">
+<!-- UNIFIED WORKSPACE SETTINGS MODAL -->
+<div class="modal-backdrop" id="settingsModal">
+  <div class="modal lg">
     <div class="modal-head">
-      <h3 id="catModalTitle">New Category</h3>
-      <button type="button" class="icon-btn" data-close>&times;</button>
+      <h3>Workspace Settings</h3>
+      <button type="button" class="icon-btn" data-close aria-label="Close">&times;</button>
+    </div>
+    <div class="settings-tabs-wrap">
+      <div class="settings-tabs" role="tablist">
+        <button type="button" class="settings-tab active" data-settings-tab="general" role="tab">General</button>
+        <button type="button" class="settings-tab" data-settings-tab="taxonomy" role="tab">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+          <span>Categories &amp; Tags</span>
+        </button>
+        <button type="button" class="settings-tab" data-settings-tab="data" role="tab">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+          <span>Import &amp; Export</span>
+        </button>
+        <button type="button" class="settings-tab" data-settings-tab="api" role="tab">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2"/><path d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06"/><path d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8"/></svg>
+          <span>API &amp; Webhooks</span>
+        </button>
+      </div>
     </div>
     <div class="modal-body">
-      <div class="field">
-        <label>Name</label>
-        <input id="cmName" maxlength="64" placeholder="e.g. Payment" />
-      </div>
-      <div class="field">
-        <label>Color</label>
-        <div class="color-row">
-          <input type="color" id="cmColor" value="#3b82f6" />
-          <input type="text" id="cmColorText" value="#3b82f6" maxlength="7" />
+      <!-- TAB: GENERAL -->
+      <div id="settingsTabGeneral" class="settings-pane">
+        <div class="settings-summary-card">
+          <div>
+            <div class="settings-summary-label">Signed in as</div>
+            <div class="settings-summary-val" id="settingsUsername">user</div>
+          </div>
+          <div style="text-align:right">
+            <div class="settings-summary-label">Storage</div>
+            <div class="settings-summary-mono" id="settingsStorageLabel">Local SQLite</div>
+          </div>
         </div>
-        <div class="color-swatches" id="catSwatches"></div>
-      </div>
-      <div class="manage-list" id="catManageList"></div>
-    </div>
-    <div class="modal-foot">
-      <button type="button" class="btn btn-danger" id="cmDelete" style="margin-right:auto">Delete</button>
-      <button type="button" class="btn" data-close>Cancel</button>
-      <button type="button" class="btn btn-primary" id="cmSave">Save</button>
-    </div>
-  </div>
-</div>
 
-<!-- TAG MODAL -->
-<div class="modal-backdrop" id="tagModal">
-  <div class="modal">
-    <div class="modal-head">
-      <h3 id="tagModalTitle">New Tag</h3>
-      <button type="button" class="icon-btn" data-close>&times;</button>
-    </div>
-    <div class="modal-body">
-      <div class="field">
-        <label>Tag Name</label>
-        <input id="tmName" maxlength="32" placeholder="e.g. important" />
-      </div>
-      <div class="field">
-        <label>Color</label>
-        <div class="color-row">
-          <input type="color" id="tmColor" value="#64748b" />
-          <input type="text" id="tmColorText" value="#64748b" maxlength="7" />
+        <div class="settings-block">
+          <div class="settings-block-title" style="font-weight:500; color:var(--muted); font-size:12.5px">Appearance theme</div>
+          <div class="theme-grid" id="themeGrid"></div>
         </div>
-        <div class="color-swatches" id="tagSwatches"></div>
-      </div>
-      <div class="manage-list" id="tagManageList"></div>
-    </div>
-    <div class="modal-foot">
-      <button type="button" class="btn btn-danger" id="tmDelete" style="margin-right:auto">Delete</button>
-      <button type="button" class="btn" data-close>Cancel</button>
-      <button type="button" class="btn btn-primary" id="tmSave">Save</button>
-    </div>
-  </div>
-</div>
 
-<!-- IMPORT MODAL -->
-<div class="modal-backdrop" id="importModal">
-  <div class="modal">
-    <div class="modal-head">
-      <h3>Import Logs</h3>
-      <button type="button" class="icon-btn" data-close>&times;</button>
-    </div>
-    <div class="modal-body">
-      <div class="field">
-        <label>File Format</label>
-        <select id="imFormat">
-          <option value="json">JSON</option>
-          <option value="csv">CSV</option>
-        </select>
-      </div>
-      <div class="field">
-        <label>Select File</label>
-        <input type="file" id="imFile" accept=".json,.csv" />
-      </div>
-      <div id="importResult" class="import-result hidden"></div>
-    </div>
-    <div class="modal-foot">
-      <button type="button" class="btn" data-close>Cancel</button>
-      <button type="button" class="btn btn-primary" id="imUpload">Upload</button>
-    </div>
-  </div>
-</div>
+        <hr class="settings-divider">
 
-<!-- THEME MODAL -->
-<div class="modal-backdrop" id="themeModal">
-  <div class="modal" style="max-width:520px">
-    <div class="modal-head">
-      <h3>Choose Theme</h3>
-      <button type="button" class="icon-btn" data-close>&times;</button>
-    </div>
-    <div class="modal-body">
-      <div class="theme-grid" id="themeGrid"></div>
+        <div class="settings-block">
+          <div class="settings-block-title">Change password</div>
+          <div class="settings-field">
+            <label for="stCpCurrent">Current password</label>
+            <input type="password" id="stCpCurrent" autocomplete="current-password" />
+          </div>
+          <div class="row2" style="margin-bottom:14px">
+            <div class="settings-field" style="margin-bottom:0">
+              <label for="stCpNew" id="stCpNewLabel">New password</label>
+              <input type="password" id="stCpNew" autocomplete="new-password" />
+            </div>
+            <div class="settings-field" style="margin-bottom:0">
+              <label for="stCpConfirm">Confirm password</label>
+              <input type="password" id="stCpConfirm" autocomplete="new-password" />
+            </div>
+          </div>
+          <button type="button" class="btn" id="stCpSave">Update password</button>
+        </div>
+
+        <hr class="settings-divider">
+
+        <div class="settings-block">
+          <div class="settings-block-title">Storage Engine &amp; Preferences</div>
+          <p class="settings-block-sub" style="margin-bottom:12px">
+            Switch between local SQLite and Supabase PostgreSQL or configure logs per page.
+          </p>
+          <div id="supabaseConfigWarning" class="warn-banner hidden">
+            Supabase key is not configured. Add <code>SUPABASE_KEY</code> in the Secrets panel to enable Supabase cloud storage.
+          </div>
+          <div class="db-card selected" id="cardLocalDb">
+            <div class="db-card-icon local">💾</div>
+            <div class="db-card-content">
+              <div class="db-card-title">
+                <span>Local SQLite Database (Room)</span>
+                <span class="badge status-active" id="badgeLocalActive">Active</span>
+              </div>
+              <div class="db-card-desc">Fast, offline-first storage on this Android device.</div>
+            </div>
+          </div>
+          <div class="db-card" id="cardSupabaseDb">
+            <div class="db-card-icon supabase">⚡</div>
+            <div class="db-card-content">
+              <div class="db-card-title">
+                <span>Supabase (PostgreSQL)</span>
+                <span class="badge status-active hidden" id="badgeSupabaseActive">Active</span>
+              </div>
+              <div class="db-card-desc">Shared cloud backend via secure RPC endpoints.</div>
+              <div id="supabaseStatusLine" style="font-size:11px; margin-top:4px; color:var(--muted)">
+                Checking connection…
+              </div>
+            </div>
+          </div>
+          <div class="db-sync-box">
+            <div style="font-size:13px; font-weight:600; margin-bottom:8px">Manual Sync</div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap">
+              <button type="button" class="btn btn-sm" id="btnSyncLocalToSupabase" style="flex:1">Sync Local &rarr; Supabase</button>
+              <button type="button" class="btn btn-sm" id="btnSyncSupabaseToLocal" style="flex:1">Sync Supabase &rarr; Local</button>
+            </div>
+            <div id="syncStatusMsg" style="font-size:12px; color:var(--muted); margin-top:8px; display:none"></div>
+          </div>
+          <div class="row2" style="align-items:end; margin-top:14px">
+            <div class="settings-field" style="margin-bottom:0">
+              <label for="settingsPageSize">Logs per page</label>
+              <select id="settingsPageSize">
+                <option value="10">10</option>
+                <option value="20">20</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+            </div>
+            <div style="display:flex; gap:8px; justify-content:flex-end">
+              <button type="button" class="btn hidden" id="btnSettingsAdminUsers">Manage Users</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: CATEGORIES & TAGS -->
+      <div id="settingsTabTaxonomy" class="settings-pane hidden">
+        <div class="settings-block">
+          <div class="taxonomy-head">
+            <div>
+              <h4 class="taxonomy-title">Categories <span class="count" id="catTotalCount">(0)</span></h4>
+              <p class="settings-block-sub">Create, rename, or remove log categories.</p>
+            </div>
+            <button type="button" class="btn btn-primary" id="btnShowAddCat">+ Add category</button>
+          </div>
+          <div class="taxonomy-inline-form hidden" id="catFormCard">
+            <div style="font-size:13px; font-weight:600; margin-bottom:10px" id="stCatFormTitle">New Category</div>
+            <div class="row2" style="margin-bottom:10px">
+              <div class="settings-field" style="margin-bottom:0">
+                <label for="stCatName">Name</label>
+                <input id="stCatName" maxlength="64" placeholder="e.g. Payment" />
+              </div>
+              <div class="settings-field" style="margin-bottom:0">
+                <label for="stCatColorText">Color</label>
+                <div class="color-row">
+                  <input type="color" id="stCatColor" value="#3b82f6" />
+                  <input type="text" id="stCatColorText" value="#3b82f6" maxlength="7" />
+                </div>
+              </div>
+            </div>
+            <div class="color-swatches" id="catSwatches" style="margin-bottom:12px"></div>
+            <div style="display:flex; gap:8px; justify-content:flex-end">
+              <button type="button" class="btn btn-sm" id="stCatCancelEdit">Cancel</button>
+              <button type="button" class="btn btn-sm btn-primary" id="stCatSave">Save Category</button>
+            </div>
+          </div>
+          <div class="taxonomy-list-box" id="catManageList"></div>
+        </div>
+
+        <hr class="settings-divider">
+
+        <div class="settings-block">
+          <div class="taxonomy-head">
+            <div>
+              <h4 class="taxonomy-title">Tags <span class="count" id="tagTotalCount">(0)</span></h4>
+              <p class="settings-block-sub">Organize, edit, or delete tags across your workspace.</p>
+            </div>
+            <button type="button" class="btn" id="btnShowAddTag">+ Add tag</button>
+          </div>
+          <div class="taxonomy-inline-form hidden" id="tagFormCard">
+            <div style="font-size:13px; font-weight:600; margin-bottom:10px" id="stTagFormTitle">New Tag</div>
+            <div class="row2" style="margin-bottom:10px">
+              <div class="settings-field" style="margin-bottom:0">
+                <label for="stTagName">Tag name</label>
+                <input id="stTagName" maxlength="32" placeholder="e.g. important" />
+              </div>
+              <div class="settings-field" style="margin-bottom:0">
+                <label for="stTagColorText">Color</label>
+                <div class="color-row">
+                  <input type="color" id="stTagColor" value="#64748b" />
+                  <input type="text" id="stTagColorText" value="#64748b" maxlength="7" />
+                </div>
+              </div>
+            </div>
+            <div class="color-swatches" id="tagSwatches" style="margin-bottom:12px"></div>
+            <div style="display:flex; gap:8px; justify-content:flex-end">
+              <button type="button" class="btn btn-sm" id="stTagCancelEdit">Cancel</button>
+              <button type="button" class="btn btn-sm btn-primary" id="stTagSave">Save Tag</button>
+            </div>
+          </div>
+          <div class="taxonomy-list-box" id="tagManageList"></div>
+        </div>
+      </div>
+
+      <!-- TAB: IMPORT & EXPORT -->
+      <div id="settingsTabData" class="settings-pane hidden">
+        <div class="settings-card">
+          <div class="settings-block-title">Export Logs</div>
+          <p class="settings-block-sub" style="margin-bottom:14px">
+            Download your logs as a JSON or CSV file.
+          </p>
+          <div style="display:flex; gap:10px; flex-wrap:wrap">
+            <button type="button" class="btn" id="btnSettingsExportJson">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+              <span>Export JSON</span>
+            </button>
+            <button type="button" class="btn" id="btnSettingsExportCsv">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+              <span>Export CSV</span>
+            </button>
+          </div>
+        </div>
+
+        <hr class="settings-divider">
+
+        <div class="settings-block">
+          <div class="settings-block-title">Import Logs</div>
+          <p class="settings-block-sub" style="margin-bottom:14px">
+            Upload a JSON or CSV file or paste log records below.
+          </p>
+          <div class="settings-field">
+            <label for="imFormat">Format</label>
+            <select id="imFormat">
+              <option value="json">JSON</option>
+              <option value="csv">CSV</option>
+            </select>
+          </div>
+          <div class="settings-field">
+            <label for="btnChooseImportFile">Select file (.json or .csv)</label>
+            <div class="file-picker-row">
+              <input type="file" id="imFile" accept=".json,.csv" class="hidden" />
+              <button type="button" class="btn" id="btnChooseImportFile">Choose File</button>
+              <span class="file-picker-name" id="imFileName">No file chosen</span>
+            </div>
+          </div>
+          <div class="settings-field">
+            <label for="imRawText" id="imRawLabel">Or paste raw JSON</label>
+            <textarea id="imRawText" rows="3" placeholder='[{"message": "Deployed v2", "category": "Deployment", "tags": ["prod"], "pinned": true}]'></textarea>
+          </div>
+          <div class="import-submit-row">
+            <button type="button" class="btn btn-primary" id="imUpload">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+              <span>Import Data</span>
+            </button>
+          </div>
+          <div id="importResult" class="import-result hidden"></div>
+        </div>
+      </div>
+
+      <!-- TAB: API & WEBHOOKS -->
+      <div id="settingsTabApi" class="settings-pane hidden">
+        <div class="settings-section">
+          <div class="settings-section-title">Incoming Webhook</div>
+          <p class="settings-section-desc">
+            Send logs automatically from scripts, CI pipelines, or monitoring tools using a Bearer token or <code>X-API-Key</code> header.
+          </p>
+          <div class="settings-field" style="margin-bottom:0">
+            <label for="apiWebhookUrl">Webhook Endpoint</label>
+            <div style="display:flex; gap:8px; flex-wrap:wrap">
+              <input type="text" id="apiWebhookUrl" readonly style="flex:1; min-width:200px; font-family:ui-monospace, monospace; font-size:12.5px" />
+              <button type="button" class="btn btn-sm" id="btnCopyWebhookUrl">Copy URL</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btnSendTestWebhook">Send Test Log</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <div class="settings-section-title">API Tokens</div>
+          <p class="settings-section-desc">
+            Generate personal tokens to authenticate external HTTP requests without a browser cookie.
+          </p>
+          <div style="display:flex; gap:8px; margin-bottom:12px">
+            <input type="text" id="apiTokenName" maxlength="48" placeholder="Token label (e.g. Deploy Bot, Home Server)" style="flex:1" />
+            <button type="button" class="btn btn-primary" id="btnCreateToken">Generate Token</button>
+          </div>
+          <div id="newTokenBanner" class="token-reveal-box hidden">
+            <div style="font-size:12px; font-weight:600; color:#34d399; margin-bottom:6px">
+              Copy your new token now — it won’t be shown again
+            </div>
+            <div style="display:flex; gap:8px; align-items:center">
+              <code id="newTokenValue" style="flex:1; font-size:12px; word-break:break-all; color:var(--text)"></code>
+              <button type="button" class="btn btn-sm" id="btnCopyNewToken">Copy</button>
+            </div>
+          </div>
+          <div class="manage-list" id="apiTokensList" style="margin-top:0; padding-top:0; border-top:none"></div>
+        </div>
+
+        <div class="settings-section">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px">
+            <div class="settings-section-title" style="margin:0">Quick cURL Example &amp; Endpoints</div>
+            <button type="button" class="btn btn-sm" id="btnCopyCurl">Copy cURL</button>
+          </div>
+          <div class="code-box" id="apiCurlExample"></div>
+          <div style="margin-top:10px">
+            <div class="endpoint-row">
+              <div><span class="method-badge">POST</span> <code>/api/webhook</code></div>
+              <span style="color:var(--muted)">Create log (auto-creates category &amp; tags)</span>
+            </div>
+            <div class="endpoint-row">
+              <div><span class="method-badge">GET</span> <code>/api/logs</code></div>
+              <span style="color:var(--muted)">Query filtered logs</span>
+            </div>
+            <div class="endpoint-row">
+              <div><span class="method-badge">POST</span> <code>/api/logs</code></div>
+              <span style="color:var(--muted)">Create log with explicit IDs</span>
+            </div>
+            <div class="endpoint-row">
+              <div><span class="method-badge">GET</span> <code>/api/export?format=json</code></div>
+              <span style="color:var(--muted)">Export full workspace backup</span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -1186,62 +1528,19 @@ tr.new-row{animation:flash .8s ease}
   </div>
 </div>
 
-<!-- DATABASE STORAGE MODE MODAL -->
-<div class="modal-backdrop" id="databaseModal">
-  <div class="modal" style="max-width:560px">
+<!-- IN-APP DELETE CONFIRMATION MODAL -->
+<div class="modal-backdrop" id="confirmModal" style="z-index:80">
+  <div class="modal" style="max-width:420px">
     <div class="modal-head">
-      <h3>Storage Engine / Database</h3>
-      <button type="button" class="icon-btn" data-close>&times;</button>
+      <h3 id="confirmTitle">Confirm Action</h3>
+      <button type="button" class="icon-btn" id="confirmCloseX">&times;</button>
     </div>
     <div class="modal-body">
-      <p style="font-size:13px; color:var(--muted); margin-top:0; margin-bottom:14px">
-        Choose where your logs, categories, and tags are stored and queried. Switch between local SQLite and Supabase PostgreSQL.
-      </p>
-
-      <div id="supabaseConfigWarning" class="warn-banner hidden">
-        Supabase key is not configured. Add <code>SUPABASE_KEY</code> in the Secrets panel to enable Supabase cloud storage.
-      </div>
-
-      <div class="db-card selected" id="cardLocalDb">
-        <div class="db-card-icon local">💾</div>
-        <div class="db-card-content">
-          <div class="db-card-title">
-            <span>Local SQLite Database (Room)</span>
-            <span class="badge status-active" id="badgeLocalActive">Active</span>
-          </div>
-          <div class="db-card-desc">
-            Fast, offline-first storage on this Android device.
-          </div>
-        </div>
-      </div>
-
-      <div class="db-card" id="cardSupabaseDb">
-        <div class="db-card-icon supabase">⚡</div>
-        <div class="db-card-content">
-          <div class="db-card-title">
-            <span>Supabase (PostgreSQL)</span>
-            <span class="badge status-active hidden" id="badgeSupabaseActive">Active</span>
-          </div>
-          <div class="db-card-desc">
-            Shared production CMS backend via secure RPC endpoints.
-          </div>
-          <div id="supabaseStatusLine" style="font-size:11px; margin-top:4px; color:var(--muted)">
-            Checking connection…
-          </div>
-        </div>
-      </div>
-
-      <div class="db-sync-box">
-        <div style="font-size:13px; font-weight:600; margin-bottom:8px">Data Synchronization</div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap">
-          <button type="button" class="btn btn-sm" id="btnSyncLocalToSupabase" style="flex:1">Sync Local &rarr; Supabase</button>
-          <button type="button" class="btn btn-sm" id="btnSyncSupabaseToLocal" style="flex:1">Sync Supabase &rarr; Local</button>
-        </div>
-        <div id="syncStatusMsg" style="font-size:12px; color:var(--muted); margin-top:8px; display:none"></div>
-      </div>
+      <p id="confirmMessage" style="margin:0; font-size:13.5px; color:var(--text-soft); line-height:1.55"></p>
     </div>
     <div class="modal-foot">
-      <button type="button" class="btn" data-close>Close</button>
+      <button type="button" class="btn" id="confirmCancelBtn">Cancel</button>
+      <button type="button" class="btn btn-danger" id="confirmOkBtn">Delete</button>
     </div>
   </div>
 </div>
@@ -1252,17 +1551,30 @@ tr.new-row{animation:flash .8s ease}
 (() => {
   'use strict';
 
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+  function loadSavedPageSize() {
+    try {
+      const v = parseInt(localStorage.getItem('logbook_page_size') || '20', 10);
+      if ([10, 20, 50, 100].includes(v)) return v;
+    } catch (e) {}
+    return 20;
+  }
+
   const state = {
     logs: [],
     categories: [],
     tags: [],
+    apiTokens: [],
     stats: null,
     selectedLogTagIds: new Set(),
     selectedRowIds: new Set(),
     activeTab: 'logs',
+    activeSettingsTab: 'general',
     filters: { q: '', tag_id: '', category_id: '', dateFrom: '', pinned: false },
     page: 1,
-    pageSize: 20,
+    pageSize: loadSavedPageSize(),
     totalLogs: 0,
     editingLogId: null,
     editingCatId: null,
@@ -1271,6 +1583,18 @@ tr.new-row{animation:flash .8s ease}
     isAdmin: false,
     mustChangePassword: false,
   };
+
+  let lastSyncAt = 0;
+  let currentLogSignature = '';
+  let currentCatsSignature = '';
+  let currentTagsSignature = '';
+  let currentStatsSignature = '';
+  let isSilentSyncing = false;
+  let isManualRefreshing = false;
+  let currentDbMode = 'LOCAL';
+
+  if ($('#pageSize')) $('#pageSize').value = String(state.pageSize);
+  if ($('#settingsPageSize')) $('#settingsPageSize').value = String(state.pageSize);
 
   async function api(path, opts = {}) {
     const hasBody = opts.body != null;
@@ -1289,9 +1613,6 @@ tr.new-row{animation:flash .8s ease}
     if (!res.ok) throw new Error((data && data.error) || res.statusText);
     return data;
   }
-
-  const $ = (sel, root = document) => root.querySelector(sel);
-  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
   function el(tag, props = {}, children = []) {
     const e = document.createElement(tag);
@@ -1353,6 +1674,31 @@ tr.new-row{animation:flash .8s ease}
   function openModal(id) { $('#' + id).classList.add('show'); }
   function closeModal(id) { $('#' + id).classList.remove('show'); }
 
+  // =========== In-App Confirmation Modal ===========
+  let confirmResolver = null;
+  function resolveConfirmModal(accepted) {
+    closeModal('confirmModal');
+    const resolver = confirmResolver;
+    confirmResolver = null;
+    if (resolver) resolver(!!accepted);
+  }
+
+  function showConfirmModal({ title = 'Confirm Delete', message = 'Are you sure?', confirmLabel = 'Delete', danger = true } = {}) {
+    if (confirmResolver) resolveConfirmModal(false);
+    $('#confirmTitle').textContent = title;
+    $('#confirmMessage').textContent = message;
+    const okBtn = $('#confirmOkBtn');
+    okBtn.textContent = confirmLabel;
+    okBtn.className = 'btn ' + (danger ? 'btn-danger' : 'btn-primary');
+    openModal('confirmModal');
+    setTimeout(() => $('#confirmCancelBtn').focus(), 30);
+    return new Promise(resolve => { confirmResolver = resolve; });
+  }
+
+  $('#confirmOkBtn').addEventListener('click', () => resolveConfirmModal(true));
+  $('#confirmCancelBtn').addEventListener('click', () => resolveConfirmModal(false));
+  $('#confirmCloseX').addEventListener('click', () => resolveConfirmModal(false));
+
   // =========== Sidebar Toggle & Responsive Drawer ===========
   const appShell = $('#appShell');
   try {
@@ -1374,9 +1720,9 @@ tr.new-row{animation:flash .8s ease}
   $('#btnSidebarCollapse').addEventListener('click', () => toggleSidebar());
   $('#btnOpenSidebar').addEventListener('click', () => toggleSidebar(true));
   $('#sidebarBackdrop').addEventListener('click', () => toggleSidebar(false));
-  $('#btnSidebarDb').addEventListener('click', () => { loadDatabaseMode(); openModal('databaseModal'); });
-  $('#btnSidebarAddCat').addEventListener('click', () => openCatModal(null));
-  $('#btnSidebarAddTag').addEventListener('click', () => openTagModal(null));
+  $('#btnSidebarDb').addEventListener('click', () => openSettings('general'));
+  $('#btnSidebarAddCat').addEventListener('click', () => openSettings('taxonomy', 'cat'));
+  $('#btnSidebarAddTag').addEventListener('click', () => openSettings('taxonomy', 'tag'));
 
   document.addEventListener('click', e => {
     const c = e.target.closest('[data-close]');
@@ -1387,7 +1733,9 @@ tr.new-row{animation:flash .8s ease}
       }
     }
     if (e.target.classList.contains('modal-backdrop')) {
-      if (!(e.target.id === 'passwordModal' && state.mustChangePassword)) {
+      if (e.target.id === 'confirmModal') {
+        resolveConfirmModal(false);
+      } else if (!(e.target.id === 'passwordModal' && state.mustChangePassword)) {
         e.target.classList.remove('show');
       }
     }
@@ -1398,6 +1746,10 @@ tr.new-row{animation:flash .8s ease}
 
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
+      if ($('#confirmModal').classList.contains('show')) {
+        resolveConfirmModal(false);
+        return;
+      }
       $$('.modal-backdrop.show').forEach(m => {
         if (!(m.id === 'passwordModal' && state.mustChangePassword)) {
           m.classList.remove('show');
@@ -1490,9 +1842,11 @@ tr.new-row{animation:flash .8s ease}
   }
 
   // =========== Data Loading ===========
+
   async function loadCategories() {
     try {
       state.categories = await api('/api/categories');
+      currentCatsSignature = buildCategoriesSignature(state.categories);
       renderCategoryOptions();
       renderSidebarCategories();
     } catch (e) {
@@ -1504,9 +1858,11 @@ tr.new-row{animation:flash .8s ease}
   async function loadTags() {
     try {
       state.tags = await api('/api/tags');
+      currentTagsSignature = buildTagsSignature(state.tags);
       renderTagManageList();
       renderLogTagPicker();
       renderSidebarTags();
+      populateBulkSelects();
     } catch (e) {
       setWorkspaceError(e.message);
       throw e;
@@ -1518,6 +1874,7 @@ tr.new-row{animation:flash .8s ease}
       const res = await api('/api/logs?' + buildCurrentLogQuery());
       setWorkspaceError(null);
       setConnState('online');
+      lastSyncAt = Date.now();
       state.logs = res.logs || [];
       state.totalLogs = res.total || 0;
       const maxPage = Math.max(1, Math.ceil(state.totalLogs / state.pageSize));
@@ -1644,6 +2001,29 @@ tr.new-row{animation:flash .8s ease}
     filterSel.value = prevFilter;
     if (prevModal) modalSel.value = prevModal;
     renderCategoryManageList();
+    populateBulkSelects();
+  }
+
+  function populateBulkSelects() {
+    const catSel = $('#bulkCategorySelect');
+    if (catSel) {
+      catSel.textContent = '';
+      catSel.appendChild(el('option', { value: '' }, ['Set category…']));
+      catSel.appendChild(el('option', { value: '__uncategorized__' }, ['Uncategorized']));
+      for (const c of state.categories) {
+        catSel.appendChild(el('option', { value: String(c.id) }, [c.name]));
+      }
+      catSel.value = '';
+    }
+    const tagSel = $('#bulkTagSelect');
+    if (tagSel) {
+      tagSel.textContent = '';
+      tagSel.appendChild(el('option', { value: '' }, ['Add tag…']));
+      for (const t of state.tags) {
+        tagSel.appendChild(el('option', { value: String(t.id) }, ['#' + t.name]));
+      }
+      tagSel.value = '';
+    }
   }
 
   function renderLogTagPicker() {
@@ -1692,6 +2072,13 @@ tr.new-row{animation:flash .8s ease}
   }
 
   // =========== Bulk Selection ===========
+  function syncCheckboxesUi() {
+    $$('.tbody-row-check, .card-row-check').forEach(cb => {
+      const id = cb.dataset.id;
+      if (id) cb.checked = state.selectedRowIds.has(id);
+    });
+  }
+
   function updateBulkBar() {
     const count = state.selectedRowIds.size;
     $('#bulkBar').classList.toggle('hidden', count === 0);
@@ -1704,19 +2091,35 @@ tr.new-row{animation:flash .8s ease}
     }
   }
 
+  function triggerDownload(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function getSelectedLogsInOrder() {
+    return state.logs.filter(l => state.selectedRowIds.has(l.id));
+  }
+
   $('#selectAllRows').addEventListener('change', (e) => {
     if (e.target.checked) {
       state.logs.forEach(l => state.selectedRowIds.add(l.id));
     } else {
       state.selectedRowIds.clear();
     }
-    $$('.tbody-row-check').forEach(cb => { cb.checked = e.target.checked; });
+    syncCheckboxesUi();
     updateBulkBar();
   });
 
   $('#bulkClearBtn').addEventListener('click', () => {
     state.selectedRowIds.clear();
-    $$('.tbody-row-check').forEach(cb => { cb.checked = false; });
+    syncCheckboxesUi();
     updateBulkBar();
   });
 
@@ -1731,10 +2134,151 @@ tr.new-row{animation:flash .8s ease}
     } catch (e) { toast(e.message, 'error'); }
   });
 
+  $('#bulkCategorySelect').addEventListener('change', async (e) => {
+    const val = e.target.value;
+    e.target.value = '';
+    if (!val) return;
+    const selectedLogs = getSelectedLogsInOrder();
+    if (!selectedLogs.length) return;
+    const targetCategoryId = val === '__uncategorized__' ? null : val;
+    try {
+      await Promise.all(selectedLogs.map(l => api('/api/logs/' + encodeURIComponent(l.id), {
+        method: 'PUT',
+        body: JSON.stringify({
+          message: l.message,
+          category_id: targetCategoryId,
+          tag_ids: (l.tags || []).map(t => t.id),
+          pinned: !!l.pinned
+        })
+      })));
+      toast(targetCategoryId ? 'Category updated for ' + selectedLogs.length + ' log(s)' : 'Cleared category for ' + selectedLogs.length + ' log(s)', 'ok');
+      await loadLogs();
+      loadStats(true);
+    } catch (err) { toast(err.message, 'error'); }
+  });
+
+  $('#bulkTagSelect').addEventListener('change', async (e) => {
+    const tagId = e.target.value;
+    e.target.value = '';
+    if (!tagId) return;
+    const selectedLogs = getSelectedLogsInOrder();
+    if (!selectedLogs.length) return;
+    try {
+      const toUpdate = selectedLogs.filter(l => !(l.tags || []).some(t => String(t.id) === String(tagId)));
+      if (!toUpdate.length) {
+        toast('Selected logs already have this tag', 'ok');
+        return;
+      }
+      await Promise.all(toUpdate.map(l => {
+        const nextTagIds = Array.from(new Set([...(l.tags || []).map(t => t.id), tagId]));
+        return api('/api/logs/' + encodeURIComponent(l.id), {
+          method: 'PUT',
+          body: JSON.stringify({
+            message: l.message,
+            category_id: l.category_id || null,
+            tag_ids: nextTagIds,
+            pinned: !!l.pinned
+          })
+        });
+      }));
+      toast('Tag added to ' + toUpdate.length + ' log(s)', 'ok');
+      await loadLogs();
+      loadStats(true);
+    } catch (err) { toast(err.message, 'error'); }
+  });
+
+  $('#bulkCopyBtn').addEventListener('click', () => {
+    const selectedLogs = getSelectedLogsInOrder();
+    if (!selectedLogs.length) return;
+    const text = selectedLogs.map(l => l.message).join('\n\n');
+    copyText(text, 'Copied ' + selectedLogs.length + ' log(s)');
+  });
+
+  $('#bulkExportJsonBtn').addEventListener('click', () => {
+    const selectedLogs = getSelectedLogsInOrder();
+    if (!selectedLogs.length) return;
+    const usedCatMap = new Map();
+    for (const l of selectedLogs) {
+      if (l.category_id) {
+        const key = String(l.category_id);
+        if (!usedCatMap.has(key)) {
+          const catObj = state.categories.find(c => String(c.id) === key);
+          usedCatMap.set(key, {
+            id: key,
+            name: (catObj && catObj.name) || l.category_name || 'Uncategorized',
+            color: (catObj && catObj.color) || l.category_color || '#3b82f6'
+          });
+        }
+      }
+    }
+    const payload = {
+      exported_at: new Date().toISOString(),
+      categories: Array.from(usedCatMap.values()),
+      logs: selectedLogs.map(l => ({
+        id: l.id,
+        user_id: l.user_id,
+        message: l.message,
+        category_id: l.category_id || null,
+        category_name: l.category_name || null,
+        category_color: l.category_color || null,
+        tags: (l.tags || []).map(t => t.name),
+        pinned: !!l.pinned,
+        created_at: l.created_at,
+        updated_at: l.updated_at,
+        attachment_name: l.attachment_name || null,
+        attachment_path: l.attachment_path || null,
+        attachment_size: l.attachment_size != null ? l.attachment_size : null
+      }))
+    };
+    triggerDownload(
+      `logbook_selected_${Date.now()}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json'
+    );
+    toast('Exported ' + selectedLogs.length + ' log(s) to JSON', 'ok');
+  });
+
+  $('#bulkExportCsvBtn').addEventListener('click', () => {
+    const selectedLogs = getSelectedLogsInOrder();
+    if (!selectedLogs.length) return;
+    const esc = (s) => '"' + String(s ?? '').replace(/"/g, '""') + '"';
+    const lines = ['id,category,tags,pinned,message,attachment,attachment_size,created_at,updated_at'];
+    for (const l of selectedLogs) {
+      const cat = l.category_name || 'Uncategorized';
+      const tagStr = (l.tags || []).map(t => t.name).join('|');
+      const att = l.attachment_name || '';
+      const attSize = l.attachment_size != null ? l.attachment_size : 0;
+      const created = l.created_at || '';
+      const updated = l.updated_at || '';
+      lines.push([
+        esc(l.id),
+        esc(cat),
+        esc(tagStr),
+        l.pinned ? 'TRUE' : 'FALSE',
+        esc(l.message),
+        esc(att),
+        String(attSize),
+        created,
+        updated
+      ].join(','));
+    }
+    triggerDownload(
+      `logbook_selected_${Date.now()}.csv`,
+      lines.join('\n') + '\n',
+      'text/csv;charset=utf-8'
+    );
+    toast('Exported ' + selectedLogs.length + ' log(s) to CSV', 'ok');
+  });
+
   $('#bulkDeleteBtn').addEventListener('click', async () => {
     const ids = Array.from(state.selectedRowIds);
     if (!ids.length) return;
-    if (!confirm(`Delete ${ids.length} selected log(s)?`)) return;
+    const ok = await showConfirmModal({
+      title: 'Delete Selected Logs',
+      message: `Are you sure you want to delete ${ids.length} selected log(s)? This action cannot be undone.`,
+      confirmLabel: `Delete (${ids.length})`
+    });
+    if (!ok) return;
     try {
       await Promise.all(ids.map(id => api('/api/logs/' + encodeURIComponent(id), { method: 'DELETE' })));
       toast(`Deleted ${ids.length} log(s)`, 'ok');
@@ -1775,9 +2319,14 @@ tr.new-row{animation:flash .8s ease}
     const deleteItem = el('button', { type: 'button', class: 'actions-menu-item danger' }, ['Delete']);
     deleteItem.addEventListener('click', async (e) => {
       e.stopPropagation();
-      if (!confirm('Delete this log?')) return;
-      await deleteLog(l.id);
       menu.classList.remove('show');
+      const ok = await showConfirmModal({
+        title: 'Delete Log',
+        message: 'Are you sure you want to delete this log? This action cannot be undone.',
+        confirmLabel: 'Delete'
+      });
+      if (!ok) return;
+      await deleteLog(l.id);
     });
     menu.appendChild(editItem);
     menu.appendChild(pinItem);
@@ -1826,11 +2375,12 @@ tr.new-row{animation:flash .8s ease}
 
     // 1. Checkbox
     const tdCheck = el('td', { class: 'col-check' });
-    const cb = el('input', { type: 'checkbox', class: 'row-check tbody-row-check' });
+    const cb = el('input', { type: 'checkbox', class: 'row-check tbody-row-check', 'data-id': String(l.id) });
     cb.checked = state.selectedRowIds.has(l.id);
     cb.addEventListener('change', (e) => {
       if (e.target.checked) state.selectedRowIds.add(l.id);
       else state.selectedRowIds.delete(l.id);
+      syncCheckboxesUi();
       updateBulkBar();
     });
     tdCheck.appendChild(cb);
@@ -1912,6 +2462,16 @@ tr.new-row{animation:flash .8s ease}
     const card = el('div', { class: 'log-card' + (l.pinned ? ' pinned' : '') });
     const header = el('div', { class: 'log-card-header' });
     const metaLeft = el('div', { class: 'log-card-meta' });
+
+    const cardCheck = el('input', { type: 'checkbox', class: 'row-check card-row-check', 'data-id': String(l.id), 'aria-label': 'Select log' });
+    cardCheck.checked = state.selectedRowIds.has(l.id);
+    cardCheck.addEventListener('change', (e) => {
+      if (e.target.checked) state.selectedRowIds.add(l.id);
+      else state.selectedRowIds.delete(l.id);
+      syncCheckboxesUi();
+      updateBulkBar();
+    });
+    metaLeft.appendChild(cardCheck);
 
     const pinBtn = el('button', {
       type: 'button',
@@ -2183,18 +2743,18 @@ tr.new-row{animation:flash .8s ease}
     } catch (e) { toast(e.message, 'error'); }
   }
 
-  function copyText(txt) {
+  function copyText(txt, label = 'Copied to clipboard') {
     if (navigator.clipboard && window.isSecureContext) {
       navigator.clipboard.writeText(txt).then(
-        () => toast('Log copied', 'ok'),
-        () => fallbackCopy(txt)
+        () => toast(label, 'ok'),
+        () => fallbackCopy(txt, label)
       );
     } else {
-      fallbackCopy(txt);
+      fallbackCopy(txt, label);
     }
   }
 
-  function fallbackCopy(txt) {
+  function fallbackCopy(txt, label = 'Copied to clipboard') {
     const ta = document.createElement('textarea');
     ta.value = txt;
     ta.style.position = 'fixed';
@@ -2204,7 +2764,7 @@ tr.new-row{animation:flash .8s ease}
     ta.select();
     try {
       const ok = document.execCommand('copy');
-      toast(ok ? 'Log copied' : 'Copy failed', ok ? 'ok' : 'error');
+      toast(ok ? label : 'Copy failed', ok ? 'ok' : 'error');
     } catch (e) {
       toast('Copy failed', 'error');
     }
@@ -2250,17 +2810,18 @@ tr.new-row{animation:flash .8s ease}
     }
     body.appendChild(grid);
     body.appendChild(el('div', { class: 'full-msg', dir: 'auto' }, [l.message]));
-    $('#dmCopy').onclick = () => copyText(l.message);
+    $('#dmCopy').onclick = () => copyText(l.message, 'Log copied');
     $('#dmEdit').onclick = () => { closeModal('detailModal'); openLogModal(l); };
     openModal('detailModal');
   }
 
-  // =========== Categories & Tags Swatches / Modals ===========
+  // =========== Categories & Tags Management (inside Settings) ===========
   const PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6',
                    '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#64748b'];
 
   function setupSwatches(wrapId, colorInputId, textInputId) {
     const wrap = $(wrapId);
+    if (!wrap) return;
     wrap.textContent = '';
     for (const c of PALETTE) {
       const s = el('div', { class: 'swatch', style: { background: c }, 'data-c': c });
@@ -2279,40 +2840,129 @@ tr.new-row{animation:flash .8s ease}
       }
     });
   }
-  setupSwatches('#catSwatches', '#cmColor', '#cmColorText');
-  setupSwatches('#tagSwatches', '#tmColor', '#tmColorText');
+  setupSwatches('#catSwatches', '#stCatColor', '#stCatColorText');
+  setupSwatches('#tagSwatches', '#stTagColor', '#stTagColorText');
+
+  function openCategoryForm(cat) {
+    state.editingCatId = cat ? cat.id : null;
+    $('#catFormCard').classList.remove('hidden');
+    $('#stCatFormTitle').textContent = cat ? 'Edit Category' : 'New Category';
+    $('#stCatName').value = cat ? cat.name : '';
+    const col = cat ? (cat.color || '#3b82f6') : '#3b82f6';
+    $('#stCatColor').value = col;
+    $('#stCatColorText').value = col;
+    $('#stCatSave').textContent = cat ? 'Update Category' : 'Create Category';
+    $$('#catSwatches .swatch').forEach(s => s.classList.toggle('active', s.dataset.c === col));
+    setTimeout(() => $('#stCatName').focus(), 40);
+  }
+
+  function closeCategoryForm() {
+    state.editingCatId = null;
+    $('#catFormCard').classList.add('hidden');
+    $('#stCatName').value = '';
+  }
+
+  function openTagForm(tag) {
+    state.editingTagId = tag ? tag.id : null;
+    $('#tagFormCard').classList.remove('hidden');
+    $('#stTagFormTitle').textContent = tag ? 'Edit Tag' : 'New Tag';
+    $('#stTagName').value = tag ? tag.name : '';
+    const col = tag ? (tag.color || '#64748b') : '#64748b';
+    $('#stTagColor').value = col;
+    $('#stTagColorText').value = col;
+    $('#stTagSave').textContent = tag ? 'Update Tag' : 'Create Tag';
+    $$('#tagSwatches .swatch').forEach(s => s.classList.toggle('active', s.dataset.c === col));
+    setTimeout(() => $('#stTagName').focus(), 40);
+  }
+
+  function closeTagForm() {
+    state.editingTagId = null;
+    $('#tagFormCard').classList.add('hidden');
+    $('#stTagName').value = '';
+  }
+
+  $('#btnShowAddCat').addEventListener('click', () => openCategoryForm(null));
+  $('#btnShowAddTag').addEventListener('click', () => openTagForm(null));
+  $('#stCatCancelEdit').addEventListener('click', closeCategoryForm);
+  $('#stTagCancelEdit').addEventListener('click', closeTagForm);
+
+  function svgEditIcon() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '14'); svg.setAttribute('height', '14');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2');
+    const p1 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p1.setAttribute('d', 'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z');
+    svg.appendChild(p1);
+    return svg;
+  }
+
+  function svgTrashIcon() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '14'); svg.setAttribute('height', '14');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2');
+    for (const [tagName, attrs] of [
+      ['path', { d: 'M3 6h18' }],
+      ['path', { d: 'M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6' }],
+      ['path', { d: 'M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2' }]
+    ]) {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tagName);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      svg.appendChild(node);
+    }
+    return svg;
+  }
 
   function renderCategoryManageList() {
     const list = $('#catManageList');
     if (!list) return;
     list.textContent = '';
+    if ($('#catTotalCount')) $('#catTotalCount').textContent = `(${state.categories.length})`;
+    const counts = new Map();
+    if (state.stats && state.stats.by_category) {
+      for (const item of state.stats.by_category) counts.set(String(item.category_id), item.count || 0);
+    }
+    if (!state.categories.length) {
+      list.appendChild(el('div', { style: { fontSize: '12.5px', color: 'var(--muted)', padding: '14px' } }, ['No categories yet.']));
+      return;
+    }
     for (const c of state.categories) {
-      const item = el('div', { class: 'manage-item' }, [
-        el('div', { class: 'manage-item-left' }, [
-          el('span', { class: 'tag-dot', style: { background: c.color } }),
-          c.name
+      const cnt = counts.get(String(c.id)) ?? 0;
+      const editBtn = el('button', { type: 'button', class: 'icon-action-btn', title: 'Edit category' });
+      editBtn.appendChild(svgEditIcon());
+      editBtn.addEventListener('click', () => openCategoryForm(c));
+
+      const delBtn = el('button', { type: 'button', class: 'icon-action-btn danger', title: 'Delete category' });
+      delBtn.appendChild(svgTrashIcon());
+      delBtn.addEventListener('click', async () => {
+        const ok = await showConfirmModal({
+          title: 'Delete Category',
+          message: `Delete category "${c.name}"? Existing logs in this category will become Uncategorized.`,
+          confirmLabel: 'Delete'
+        });
+        if (!ok) return;
+        try {
+          await api('/api/categories/' + encodeURIComponent(c.id), { method: 'DELETE' });
+          if (String(state.editingCatId) === String(c.id)) closeCategoryForm();
+          if (String(state.filters.category_id) === String(c.id)) {
+            state.filters.category_id = '';
+            $('#filterCategory').value = '';
+          }
+          await loadCategories();
+          await loadLogs();
+          loadStats(true);
+          toast('Category deleted', 'ok');
+        } catch (e) { toast(e.message, 'error'); }
+      });
+
+      const item = el('div', { class: 'taxonomy-row' }, [
+        el('div', { class: 'taxonomy-row-left' }, [
+          el('span', { class: 'taxonomy-dot', style: { background: c.color || '#3b82f6' } }),
+          el('span', { class: 'taxonomy-name' }, [c.name]),
+          el('span', { class: 'taxonomy-count' }, [`${cnt} ${cnt === 1 ? 'log' : 'logs'}`])
         ]),
-        el('div', { style: { display: 'flex', gap: '6px' } }, [
-          (() => {
-            const btn = el('button', { type: 'button', class: 'btn btn-sm' }, ['Edit']);
-            btn.addEventListener('click', () => openCatModal(c));
-            return btn;
-          })(),
-          (() => {
-            const btn = el('button', { type: 'button', class: 'btn btn-sm btn-danger' }, ['Delete']);
-            btn.addEventListener('click', async () => {
-              if (!confirm(`Delete category "${c.name}"?`)) return;
-              try {
-                await api('/api/categories/' + encodeURIComponent(c.id), { method: 'DELETE' });
-                await loadCategories();
-                await loadLogs();
-                loadStats(true);
-                toast('Category deleted', 'ok');
-              } catch (e) { toast(e.message, 'error'); }
-            });
-            return btn;
-          })()
-        ])
+        el('div', { class: 'taxonomy-row-actions' }, [editBtn, delBtn])
       ]);
       list.appendChild(item);
     }
@@ -2322,136 +2972,93 @@ tr.new-row{animation:flash .8s ease}
     const list = $('#tagManageList');
     if (!list) return;
     list.textContent = '';
+    if ($('#tagTotalCount')) $('#tagTotalCount').textContent = `(${state.tags.length})`;
+    const counts = new Map();
+    if (state.stats && state.stats.by_tag) {
+      for (const item of state.stats.by_tag) counts.set(String(item.tag_id), item.count || 0);
+    }
+    if (!state.tags.length) {
+      list.appendChild(el('div', { style: { fontSize: '12.5px', color: 'var(--muted)', padding: '14px' } }, ['No tags yet.']));
+      return;
+    }
     for (const t of state.tags) {
-      const item = el('div', { class: 'manage-item' }, [
-        el('div', { class: 'manage-item-left' }, [
-          el('span', { class: 'tag-dot', style: { background: t.color } }),
-          '#' + t.name
+      const cnt = counts.get(String(t.id)) ?? 0;
+      const editBtn = el('button', { type: 'button', class: 'icon-action-btn', title: 'Edit tag' });
+      editBtn.appendChild(svgEditIcon());
+      editBtn.addEventListener('click', () => openTagForm(t));
+
+      const delBtn = el('button', { type: 'button', class: 'icon-action-btn danger', title: 'Delete tag' });
+      delBtn.appendChild(svgTrashIcon());
+      delBtn.addEventListener('click', async () => {
+        const ok = await showConfirmModal({
+          title: 'Delete Tag',
+          message: `Delete tag "#${t.name}"? It will be removed from all logs.`,
+          confirmLabel: 'Delete'
+        });
+        if (!ok) return;
+        try {
+          await api('/api/tags/' + encodeURIComponent(t.id), { method: 'DELETE' });
+          if (String(state.editingTagId) === String(t.id)) closeTagForm();
+          if (String(state.filters.tag_id) === String(t.id)) state.filters.tag_id = '';
+          await loadTags();
+          await loadLogs();
+          loadStats(true);
+          toast('Tag deleted', 'ok');
+        } catch (e) { toast(e.message, 'error'); }
+      });
+
+      const item = el('div', { class: 'taxonomy-row' }, [
+        el('div', { class: 'taxonomy-row-left' }, [
+          el('span', { class: 'taxonomy-tag-name' }, [
+            el('span', { class: 'hash', style: { color: t.color || '#64748b' } }, ['#']),
+            t.name
+          ]),
+          el('span', { class: 'taxonomy-count' }, [`${cnt} ${cnt === 1 ? 'log' : 'logs'}`])
         ]),
-        el('div', { style: { display: 'flex', gap: '6px' } }, [
-          (() => {
-            const btn = el('button', { type: 'button', class: 'btn btn-sm' }, ['Edit']);
-            btn.addEventListener('click', () => openTagModal(t));
-            return btn;
-          })(),
-          (() => {
-            const btn = el('button', { type: 'button', class: 'btn btn-sm btn-danger' }, ['Delete']);
-            btn.addEventListener('click', async () => {
-              if (!confirm(`Delete tag "#${t.name}"?`)) return;
-              try {
-                await api('/api/tags/' + encodeURIComponent(t.id), { method: 'DELETE' });
-                await loadTags();
-                await loadLogs();
-                loadStats(true);
-                toast('Tag deleted', 'ok');
-              } catch (e) { toast(e.message, 'error'); }
-            });
-            return btn;
-          })()
-        ])
+        el('div', { class: 'taxonomy-row-actions' }, [editBtn, delBtn])
       ]);
       list.appendChild(item);
     }
   }
 
-  function openCatModal(cat) {
-    state.editingCatId = cat ? cat.id : null;
-    $('#catModalTitle').textContent = cat ? 'Edit Category' : 'New Category';
-    $('#cmName').value = cat ? cat.name : '';
-    $('#cmColor').value = cat ? cat.color : '#3b82f6';
-    $('#cmColorText').value = cat ? cat.color : '#3b82f6';
-    $('#cmDelete').style.display = cat ? '' : 'none';
-    $$('#catSwatches .swatch').forEach(s => {
-      s.classList.toggle('active', s.dataset.c === (cat ? cat.color : '#3b82f6'));
-    });
-    renderCategoryManageList();
-    openModal('catModal');
-    setTimeout(() => $('#cmName').focus(), 50);
-  }
-
-  function openTagModal(tag) {
-    state.editingTagId = tag ? tag.id : null;
-    $('#tagModalTitle').textContent = tag ? 'Edit Tag' : 'New Tag';
-    $('#tmName').value = tag ? tag.name : '';
-    $('#tmColor').value = tag ? tag.color : '#64748b';
-    $('#tmColorText').value = tag ? tag.color : '#64748b';
-    $('#tmDelete').style.display = tag ? '' : 'none';
-    $$('#tagSwatches .swatch').forEach(s => {
-      s.classList.toggle('active', s.dataset.c === (tag ? tag.color : '#64748b'));
-    });
-    renderTagManageList();
-    openModal('tagModal');
-    setTimeout(() => $('#tmName').focus(), 50);
-  }
-
-  $('#btnAddCategory').addEventListener('click', () => openCatModal(null));
-  $('#menuManageTags').addEventListener('click', () => {
-    userMenu.classList.remove('show');
-    openTagModal(null);
-  });
-
-  $('#cmSave').addEventListener('click', async () => {
+  $('#stCatSave').addEventListener('click', async () => {
     const body = {
-      name: $('#cmName').value.trim(),
-      color: $('#cmColorText').value.trim() || '#3b82f6'
+      name: $('#stCatName').value.trim(),
+      color: $('#stCatColorText').value.trim() || '#3b82f6'
     };
-    if (!body.name) { toast('Name required', 'error'); return; }
+    if (!body.name) { toast('Category name required', 'error'); return; }
     try {
-      if (state.editingCatId) {
+      const wasEdit = Boolean(state.editingCatId);
+      if (wasEdit) {
         await api('/api/categories/' + encodeURIComponent(state.editingCatId), { method: 'PUT', body: JSON.stringify(body) });
       } else {
         await api('/api/categories', { method: 'POST', body: JSON.stringify(body) });
       }
+      closeCategoryForm();
       await loadCategories();
       await loadLogs();
-      closeModal('catModal');
-      toast('Category saved', 'ok');
+      toast(wasEdit ? 'Category updated' : 'Category created', 'ok');
       loadStats(true);
     } catch (e) { toast(e.message, 'error'); }
   });
 
-  $('#cmDelete').addEventListener('click', async () => {
-    if (!state.editingCatId) return;
-    if (!confirm('Delete this category?')) return;
-    try {
-      await api('/api/categories/' + encodeURIComponent(state.editingCatId), { method: 'DELETE' });
-      await loadCategories();
-      await loadLogs();
-      closeModal('catModal');
-      toast('Category deleted', 'ok');
-      loadStats(true);
-    } catch (e) { toast(e.message, 'error'); }
-  });
-
-  $('#tmSave').addEventListener('click', async () => {
+  $('#stTagSave').addEventListener('click', async () => {
     const body = {
-      name: $('#tmName').value.trim(),
-      color: $('#tmColorText').value.trim() || '#64748b'
+      name: $('#stTagName').value.trim().replace(/^#+/, '').trim(),
+      color: $('#stTagColorText').value.trim() || '#64748b'
     };
     if (!body.name) { toast('Tag name required', 'error'); return; }
     try {
-      if (state.editingTagId) {
+      const wasEdit = Boolean(state.editingTagId);
+      if (wasEdit) {
         await api('/api/tags/' + encodeURIComponent(state.editingTagId), { method: 'PUT', body: JSON.stringify(body) });
       } else {
         await api('/api/tags', { method: 'POST', body: JSON.stringify(body) });
       }
+      closeTagForm();
       await loadTags();
       await loadLogs();
-      closeModal('tagModal');
-      toast('Tag saved', 'ok');
-      loadStats(true);
-    } catch (e) { toast(e.message, 'error'); }
-  });
-
-  $('#tmDelete').addEventListener('click', async () => {
-    if (!state.editingTagId) return;
-    if (!confirm('Delete this tag?')) return;
-    try {
-      await api('/api/tags/' + encodeURIComponent(state.editingTagId), { method: 'DELETE' });
-      await loadTags();
-      await loadLogs();
-      closeModal('tagModal');
-      toast('Tag deleted', 'ok');
+      toast(wasEdit ? 'Tag updated' : 'Tag created', 'ok');
       loadStats(true);
     } catch (e) { toast(e.message, 'error'); }
   });
@@ -2496,8 +3103,19 @@ tr.new-row{animation:flash .8s ease}
 
   $('#pageSize').addEventListener('change', e => {
     state.pageSize = parseInt(e.target.value, 10) || 20;
+    try { localStorage.setItem('logbook_page_size', String(state.pageSize)); } catch (err) {}
+    if ($('#settingsPageSize')) $('#settingsPageSize').value = String(state.pageSize);
     state.page = 1;
     loadLogs();
+  });
+
+  $('#settingsPageSize').addEventListener('change', e => {
+    state.pageSize = parseInt(e.target.value, 10) || 20;
+    try { localStorage.setItem('logbook_page_size', String(state.pageSize)); } catch (err) {}
+    $('#pageSize').value = String(state.pageSize);
+    state.page = 1;
+    loadLogs();
+    toast('Page size updated', 'ok');
   });
 
   $('#btnClearFilters').addEventListener('click', () => {
@@ -2509,13 +3127,41 @@ tr.new-row{animation:flash .8s ease}
     loadLogs();
   });
 
+  // =========== Data Export / Import inside Settings ===========
+  $('#btnSettingsExportJson').addEventListener('click', () => {
+    window.location.href = '/api/export?format=json';
+  });
+
+  $('#btnSettingsExportCsv').addEventListener('click', () => {
+    window.location.href = '/api/export?format=csv';
+  });
+
+  $('#btnChooseImportFile').addEventListener('click', () => $('#imFile').click());
+  $('#imFile').addEventListener('change', () => {
+    const f = $('#imFile').files[0];
+    $('#imFileName').textContent = f ? f.name : 'No file chosen';
+  });
+  $('#imFormat').addEventListener('change', () => {
+    const isCsv = $('#imFormat').value === 'csv';
+    $('#imRawLabel').textContent = isCsv ? 'Or paste raw CSV' : 'Or paste raw JSON';
+    $('#imRawText').placeholder = isCsv
+      ? 'category,tags,pinned,message\nDeployment,prod,true,Deployed v2'
+      : '[{"message": "Deployed v2", "category": "Deployment", "tags": ["prod"], "pinned": true}]';
+  });
+
   // =========== Import ===========
   $('#imUpload').addEventListener('click', async () => {
     const file = $('#imFile').files[0];
-    if (!file) { toast('Select a file', 'error'); return; }
+    const rawText = ($('#imRawText').value || '').trim();
     const fmt = $('#imFormat').value;
+    if (!file && !rawText) { toast('Choose a file or paste log records', 'error'); return; }
     const fd = new FormData();
-    fd.append('file', file);
+    if (file) {
+      fd.append('file', file);
+    } else {
+      const mime = fmt === 'csv' ? 'text/csv' : 'application/json';
+      fd.append('file', new Blob([rawText], { type: mime }), 'pasted.' + fmt);
+    }
     try {
       const res = await fetch('/api/import?format=' + encodeURIComponent(fmt), { method: 'POST', body: fd });
       const result = await res.json();
@@ -2535,6 +3181,9 @@ tr.new-row{animation:flash .8s ease}
           el('span', { class: cls }, [val])
         ]));
       }
+      $('#imFile').value = '';
+      $('#imFileName').textContent = 'No file chosen';
+      if (!file) $('#imRawText').value = '';
       await loadCategories();
       await loadTags();
       await loadLogs();
@@ -2547,7 +3196,6 @@ tr.new-row{animation:flash .8s ease}
 
   // =========== Charts ===========
   const charts = {};
-  let currentStatsSignature = '';
   if (typeof Chart !== 'undefined') {
     Chart.defaults.color = (document.documentElement.dataset.theme === 'light') ? '#71717a' : '#8b93a5';
     Chart.defaults.borderColor = (document.documentElement.dataset.theme === 'light') ? '#e2e4ea' : '#23262f';
@@ -2653,10 +3301,7 @@ tr.new-row{animation:flash .8s ease}
     charts.day.update();
   }
 
-  // =========== Connection State & Query Helpers ===========
-  const connEl = $('#connStatus');
-  let currentLogSignature = '';
-
+  // =========== Signatures & Low-Overhead Sync ===========
   function buildCurrentLogQuery() {
     const qs = new URLSearchParams();
     if (state.filters.q) qs.set('q', state.filters.q);
@@ -2674,32 +3319,108 @@ tr.new-row{animation:flash .8s ease}
 
   function buildLogsSignature(logs, total) {
     return String(total || 0) + '|p' + state.page + '|' + (logs || []).map(l =>
-      l.id + ':' + (l.pinned ? 1 : 0) + ':' + l.updated_at + ':' + (l.tags || []).map(t => t.id).join(',')
+      l.id + ':' + (l.pinned ? 1 : 0) + ':' + (l.category_id || '') + ':' + l.updated_at + ':' + (l.tags || []).map(t => t.id).join(',')
     ).join('|');
   }
 
-  function setConnState(status) {
-    connEl.classList.remove('ok', 'bad', 'reconnecting');
-    if (status === 'online') {
-      connEl.classList.add('ok');
-      connEl.querySelector('.txt').textContent = 'online';
-      return;
-    }
-    if (status === 'offline') {
-      connEl.classList.add('bad');
-      connEl.querySelector('.txt').textContent = 'offline';
-      return;
-    }
-    connEl.classList.add('reconnecting');
-    connEl.querySelector('.txt').textContent = 'connecting…';
+  function buildCategoriesSignature(cats) {
+    return (cats || []).map(c => c.id + ':' + c.name + ':' + (c.color || '')).join('|');
   }
+
+  function buildTagsSignature(tags) {
+    return (tags || []).map(t => t.id + ':' + t.name + ':' + (t.color || '')).join('|');
+  }
+
+  function setConnState() {}
+
+  async function silentSync() {
+    if (isManualRefreshing || isSilentSyncing || state.mustChangePassword) return;
+    if (Date.now() - lastSyncAt < 3000) return;
+    isSilentSyncing = true;
+    lastSyncAt = Date.now();
+    try {
+      const [cats, tags, logsRes, statsRes] = await Promise.all([
+        api('/api/categories'),
+        api('/api/tags'),
+        api('/api/logs?' + buildCurrentLogQuery()),
+        api('/api/stats')
+      ]);
+
+      setConnState('online');
+      setWorkspaceError(null);
+
+      const nextCatsSig = buildCategoriesSignature(cats);
+      if (nextCatsSig !== currentCatsSignature) {
+        currentCatsSignature = nextCatsSig;
+        state.categories = cats;
+        renderCategoryOptions();
+        renderSidebarCategories();
+      }
+
+      const nextTagsSig = buildTagsSignature(tags);
+      if (nextTagsSig !== currentTagsSignature) {
+        currentTagsSignature = nextTagsSig;
+        state.tags = tags;
+        renderTagManageList();
+        renderLogTagPicker();
+        renderSidebarTags();
+        populateBulkSelects();
+      }
+
+      const nextLogs = (logsRes && logsRes.logs) || [];
+      const nextTotal = (logsRes && logsRes.total) || 0;
+      const nextLogsSig = buildLogsSignature(nextLogs, nextTotal);
+      if (nextLogsSig !== currentLogSignature) {
+        currentLogSignature = nextLogsSig;
+        state.logs = nextLogs;
+        state.totalLogs = nextTotal;
+        const visibleIds = new Set(nextLogs.map(l => l.id));
+        for (const sid of Array.from(state.selectedRowIds)) {
+          if (!visibleIds.has(sid)) state.selectedRowIds.delete(sid);
+        }
+        renderLogs();
+        updatePagination();
+        updateBulkBar();
+        updateNavigationState();
+      }
+
+      if (statsRes) {
+        state.stats = statsRes;
+        $('#sbAllCount').textContent = statsRes.total_logs ?? 0;
+        $('#sbPinnedCount').textContent = statsRes.pinned_logs ?? 0;
+        renderSidebarCategories();
+        renderSidebarTags();
+        renderCategoryManageList();
+        renderTagManageList();
+        const nextStatsSig = buildStatsSignature(statsRes);
+        if (nextStatsSig !== currentStatsSignature) {
+          currentStatsSignature = nextStatsSig;
+          $('#sTotal').textContent = statsRes.total_logs || 0;
+          $('#sCats').textContent = statsRes.total_categories || 0;
+          $('#sTags').textContent = statsRes.total_tags || 0;
+          $('#sDays').textContent = statsRes.active_days || 0;
+          renderCharts(statsRes);
+        }
+      }
+    } catch (e) {
+      setConnState('offline');
+    } finally {
+      isSilentSyncing = false;
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') silentSync();
+  });
+  window.addEventListener('focus', () => {
+    silentSync();
+  });
 
   // =========== Manual Refresh & Mobile Pull-to-Refresh ===========
   const refreshBtn = $('#btnRefreshLogs');
   const ptrBar = $('#ptrBar');
   const ptrIcon = $('#ptrIcon');
   const ptrText = $('#ptrText');
-  let isManualRefreshing = false;
 
   function resetPtrBar() {
     ptrBar.classList.remove('pulling', 'ready', 'refreshing');
@@ -2809,53 +3530,211 @@ tr.new-row{animation:flash .8s ease}
     target.addEventListener('touchcancel', endTouch, { passive: true });
   })();
 
-  // =========== Dropdown Menus ===========
-  const dataMenu = $('#dataMenu');
+  // =========== Account Menu & Unified Settings Modal ===========
   const userMenu = $('#userMenu');
-
-  $('#btnData').addEventListener('click', (e) => {
-    e.stopPropagation();
-    userMenu.classList.remove('show');
-    dataMenu.classList.toggle('show');
-  });
 
   $('#btnUserMenu').addEventListener('click', (e) => {
     e.stopPropagation();
-    dataMenu.classList.remove('show');
     userMenu.classList.toggle('show');
   });
 
   document.addEventListener('click', () => {
-    dataMenu.classList.remove('show');
     userMenu.classList.remove('show');
   });
 
-  $('#menuImportCSV').addEventListener('click', () => {
-    dataMenu.classList.remove('show');
-    $('#imFormat').value = 'csv';
-    openModal('importModal');
+  function switchSettingsTab(tab) {
+    state.activeSettingsTab = tab || 'general';
+    $$('.settings-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.settingsTab === state.activeSettingsTab);
+    });
+    $('#settingsTabGeneral').classList.toggle('hidden', state.activeSettingsTab !== 'general');
+    $('#settingsTabApi').classList.toggle('hidden', state.activeSettingsTab !== 'api');
+    $('#settingsTabTaxonomy').classList.toggle('hidden', state.activeSettingsTab !== 'taxonomy');
+    $('#settingsTabData').classList.toggle('hidden', state.activeSettingsTab !== 'data');
+
+    if (state.activeSettingsTab === 'general') {
+      loadDatabaseMode();
+      renderThemeGrid();
+      $('#settingsPageSize').value = String(state.pageSize);
+      $('#btnSettingsAdminUsers').classList.toggle('hidden', !state.isAdmin);
+      const minLen = currentDbMode === 'SUPABASE' ? 6 : 4;
+      $('#stCpNewLabel').textContent = `New password (min ${minLen} chars)`;
+    } else if (state.activeSettingsTab === 'api') {
+      updateWebhookExamples();
+      loadApiTokens();
+    } else if (state.activeSettingsTab === 'taxonomy') {
+      renderCategoryManageList();
+      renderTagManageList();
+    }
+  }
+
+  function openSettings(tab = 'general', focusTarget = null) {
+    userMenu.classList.remove('show');
+    closeCategoryForm();
+    closeTagForm();
+    switchSettingsTab(tab);
+    openModal('settingsModal');
+    if (focusTarget === 'cat') openCategoryForm(null);
+    else if (focusTarget === 'tag') openTagForm(null);
+  }
+
+  $$('.settings-tab').forEach(btn => {
+    btn.addEventListener('click', () => switchSettingsTab(btn.dataset.settingsTab));
   });
 
-  $('#menuImportJSON').addEventListener('click', () => {
-    dataMenu.classList.remove('show');
-    $('#imFormat').value = 'json';
-    openModal('importModal');
+  $('#menuSettings').addEventListener('click', () => openSettings('general'));
+
+  $('#stCpSave').addEventListener('click', async () => {
+    const current = $('#stCpCurrent').value;
+    const next = $('#stCpNew').value;
+    const confirmVal = $('#stCpConfirm').value;
+    const minLen = currentDbMode === 'SUPABASE' ? 6 : 4;
+    if (next.length < minLen) { toast(`New password must be at least ${minLen} characters`, 'error'); return; }
+    if (next !== confirmVal) { toast('Passwords do not match', 'error'); return; }
+    const btn = $('#stCpSave');
+    btn.disabled = true;
+    btn.textContent = 'Updating…';
+    try {
+      await api('/api/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ current_password: current, new_password: next }),
+      });
+      $('#stCpCurrent').value = '';
+      $('#stCpNew').value = '';
+      $('#stCpConfirm').value = '';
+      toast('Password updated', 'ok');
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Update password';
+    }
   });
 
-  $('#menuExportCSV').addEventListener('click', () => {
-    dataMenu.classList.remove('show');
-    window.location.href = '/api/export?format=csv';
+  $('#btnSettingsAdminUsers').addEventListener('click', () => {
+    closeModal('settingsModal');
+    openModal('adminUsersModal');
+    loadAdminUsers();
   });
 
-  $('#menuExportJSON').addEventListener('click', () => {
-    dataMenu.classList.remove('show');
-    window.location.href = '/api/export?format=json';
+  // =========== API Tokens & Webhook ===========
+  function updateWebhookExamples(rawToken = '') {
+    const url = window.location.origin + '/api/webhook';
+    $('#apiWebhookUrl').value = url;
+    const tokDisplay = rawToken || 'YOUR_API_TOKEN';
+    $('#apiCurlExample').textContent =
+      `curl -X POST "${url}" \\\n` +
+      `  -H "Authorization: Bearer ${tokDisplay}" \\\n` +
+      `  -H "Content-Type: application/json" \\\n` +
+      `  -d '{"message":"Deploy #42 succeeded","category":"Deploy","tags":["prod","ci"],"pinned":false}'`;
+  }
+
+  function renderApiTokens() {
+    const list = $('#apiTokensList');
+    if (!list) return;
+    list.textContent = '';
+    if (!state.apiTokens.length) {
+      list.appendChild(el('div', { style: { fontSize: '12px', color: 'var(--muted)' } }, ['No API tokens yet.']));
+      return;
+    }
+    for (const tk of state.apiTokens) {
+      const meta = tk.created_at ? fmtDateExact(tk.created_at) : '';
+      const item = el('div', { class: 'manage-item' }, [
+        el('div', { class: 'manage-item-left', style: { flexDirection: 'column', alignItems: 'flex-start', gap: '2px' } }, [
+          el('div', { style: { fontSize: '13px', fontWeight: '600', color: 'var(--text)' } }, [tk.name || 'Unnamed Token']),
+          el('div', { style: { fontSize: '11.5px', color: 'var(--muted)', fontFamily: 'ui-monospace, monospace' } }, [
+            (tk.token_prefix || 'lb_') + '••••' + (meta ? ' · ' + meta : '')
+          ])
+        ]),
+        (() => {
+          const btn = el('button', { type: 'button', class: 'btn btn-sm btn-danger' }, ['Delete']);
+          btn.addEventListener('click', async () => {
+            const ok = await showConfirmModal({
+              title: 'Revoke API Token',
+              message: `Delete token "${tk.name || tk.token_prefix}"? Integrations using this token will stop working.`,
+              confirmLabel: 'Revoke'
+            });
+            if (!ok) return;
+            try {
+              await api('/api/tokens/' + encodeURIComponent(tk.id), { method: 'DELETE' });
+              await loadApiTokens();
+              toast('Token deleted', 'ok');
+            } catch (e) { toast(e.message, 'error'); }
+          });
+          return btn;
+        })()
+      ]);
+      list.appendChild(item);
+    }
+  }
+
+  async function loadApiTokens() {
+    const list = $('#apiTokensList');
+    if (!list) return;
+    try {
+      state.apiTokens = await api('/api/tokens');
+      renderApiTokens();
+    } catch (e) {
+      list.textContent = '';
+      list.appendChild(el('div', { style: { fontSize: '12px', color: 'var(--danger-text)' } }, [e.message || 'Failed to load tokens']));
+    }
+  }
+
+  $('#btnCreateToken').addEventListener('click', async () => {
+    const name = $('#apiTokenName').value.trim();
+    if (!name) { toast('Token name required', 'error'); return; }
+    const btn = $('#btnCreateToken');
+    btn.disabled = true;
+    btn.textContent = 'Generating…';
+    try {
+      const created = await api('/api/tokens', {
+        method: 'POST',
+        body: JSON.stringify({ name })
+      });
+      $('#apiTokenName').value = '';
+      if (created && created.raw_token) {
+        $('#newTokenValue').textContent = created.raw_token;
+        $('#newTokenBanner').classList.remove('hidden');
+        updateWebhookExamples(created.raw_token);
+      }
+      await loadApiTokens();
+      toast('API token created', 'ok');
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Generate Token';
+    }
   });
 
-  $('#menuDataDbSync').addEventListener('click', () => {
-    dataMenu.classList.remove('show');
-    loadDatabaseMode();
-    openModal('databaseModal');
+  $('#btnCopyWebhookUrl').addEventListener('click', () => copyText($('#apiWebhookUrl').value, 'Webhook URL copied'));
+  $('#btnCopyCurl').addEventListener('click', () => copyText($('#apiCurlExample').textContent, 'cURL copied'));
+  $('#btnCopyNewToken').addEventListener('click', () => copyText($('#newTokenValue').textContent, 'Token copied'));
+
+  $('#btnSendTestWebhook').addEventListener('click', async () => {
+    const btn = $('#btnSendTestWebhook');
+    btn.disabled = true;
+    btn.textContent = 'Sending…';
+    try {
+      await api('/api/webhook', {
+        method: 'POST',
+        body: JSON.stringify({
+          message: 'Webhook test event from Logbook (' + new Date().toLocaleTimeString() + ')',
+          category: 'Webhook',
+          tags: ['webhook', 'test'],
+          pinned: false
+        })
+      });
+      await Promise.all([loadCategories(), loadTags()]);
+      await loadLogs();
+      loadStats(true);
+      toast('Test log delivered via webhook', 'ok');
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Send Test Log';
+    }
   });
 
   $('#menuLogout').addEventListener('click', async () => {
@@ -2878,8 +3757,10 @@ tr.new-row{animation:flash .8s ease}
   async function loadMe() {
     const me = await api('/api/me');
     $('#userName').textContent = me.username;
+    if ($('#settingsUsername')) $('#settingsUsername').textContent = me.username;
     state.isAdmin = !!me.is_admin;
     $('#menuAdminUsers').classList.toggle('hidden', !state.isAdmin);
+    $('#btnSettingsAdminUsers').classList.toggle('hidden', !state.isAdmin);
     applyForcePasswordUi(me.must_change_password);
   }
 
@@ -2978,12 +3859,12 @@ tr.new-row{animation:flash .8s ease}
 
   // =========== Theme picker ===========
   const THEMES = [
-    { id: 'dark',     name: 'Logbook Dark', colors: ['#0f1014', '#14161b', '#3b82f6'] },
-    { id: 'light',    name: 'Clean Light',  colors: ['#f4f4f6', '#ffffff', '#2563eb'] },
-    { id: 'midnight', name: 'Midnight',     colors: ['#0b1120', '#111a2e', '#3b82f6'] },
-    { id: 'forest',   name: 'Forest',       colors: ['#0b1411', '#111e18', '#22c55e'] },
-    { id: 'royal',    name: 'Royal',        colors: ['#130e20', '#1a132c', '#a855f7'] },
-    { id: 'warm',     name: 'Warm',         colors: ['#16110e', '#1f1814', '#f59e0b'] }
+    { id: 'dark',     name: 'Graphite', colors: ['#14161b'] },
+    { id: 'midnight', name: 'Midnight', colors: ['#111a2e'] },
+    { id: 'light',    name: 'Light',    colors: ['#ffffff'] },
+    { id: 'forest',   name: 'Forest',   colors: ['#111e18'] },
+    { id: 'royal',    name: 'Royal',    colors: ['#1a132c'] },
+    { id: 'warm',     name: 'Warm',     colors: ['#1f1814'] }
   ];
 
   function applyTheme(theme) {
@@ -2999,6 +3880,7 @@ tr.new-row{animation:flash .8s ease}
 
   function renderThemeGrid() {
     const grid = $('#themeGrid');
+    if (!grid) return;
     grid.textContent = '';
     const current = document.documentElement.dataset.theme || 'dark';
     for (const t of THEMES) {
@@ -3009,28 +3891,22 @@ tr.new-row{animation:flash .8s ease}
       card.appendChild(el('div', { class: 'theme-name' }, [t.name]));
       card.addEventListener('click', () => {
         applyTheme(t.id);
-        closeModal('themeModal');
+        renderThemeGrid();
         toast(t.name + ' applied', 'ok');
       });
       grid.appendChild(card);
     }
   }
 
-  $('#menuTheme').addEventListener('click', () => {
-    userMenu.classList.remove('show');
-    renderThemeGrid();
-    openModal('themeModal');
-  });
-
   // =========== Database Mode & Sync ===========
-  let currentDbMode = 'LOCAL';
 
   function updateDbUi(mode, isConfigured, sbStatus, sbMessage) {
     currentDbMode = mode;
     if (typeof isConfigured === 'boolean') state.isSupabaseConfigured = isConfigured;
     const isSupabase = mode === 'SUPABASE';
-    $('#sidebarDbLabel').textContent = isSupabase ? 'Supabase Postgres' : 'Local SQLite';
-    $('#menuDbModeLabel').textContent = isSupabase ? 'Supabase Postgres' : 'Local SQLite';
+    const modeLabel = isSupabase ? 'Supabase Postgres' : 'Local SQLite';
+    $('#sidebarDbLabel').textContent = modeLabel;
+    if ($('#settingsStorageLabel')) $('#settingsStorageLabel').textContent = modeLabel;
     $('#supabaseConfigWarning').classList.toggle('hidden', state.isSupabaseConfigured);
 
     const statusLine = $('#supabaseStatusLine');
@@ -3111,12 +3987,6 @@ tr.new-row{animation:flash .8s ease}
 
   $('#btnFallbackLocal').addEventListener('click', () => {
     setDatabaseMode('LOCAL');
-  });
-
-  $('#menuDbMode').addEventListener('click', () => {
-    userMenu.classList.remove('show');
-    loadDatabaseMode();
-    openModal('databaseModal');
   });
 
   $('#cardLocalDb').addEventListener('click', () => {

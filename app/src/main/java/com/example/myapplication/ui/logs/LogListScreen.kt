@@ -854,7 +854,7 @@ private fun ObsidianFeedHeader(
                                 label = activeCat?.name ?: "All categories",
                                 active = selectedCategoryId.isNotEmpty(),
                                 leadingIcon = Icons.Default.Category,
-                                activeDotColor = activeCat?.let { parseColor(it.color) },
+                                activeDotColor = activeCat?.let { resolveCategoryColor(it.name, it.color) },
                                 onClick = { categoryMenuExpanded = true },
                                 modifier = Modifier.testTag("category_filter_button")
                             )
@@ -871,6 +871,7 @@ private fun ObsidianFeedHeader(
                                     }
                                 )
                                 categories.forEach { category ->
+                                    val catColor = resolveCategoryColor(category.name, category.color) ?: parseColor(category.color)
                                     DropdownMenuItem(
                                         text = {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -878,7 +879,7 @@ private fun ObsidianFeedHeader(
                                                     modifier = Modifier
                                                         .size(8.dp)
                                                         .clip(CircleShape)
-                                                        .background(parseColor(category.color))
+                                                        .background(catColor)
                                                 )
                                                 Spacer(modifier = Modifier.width(8.dp))
                                                 Text(category.name, color = MaterialTheme.colorScheme.onSurface)
@@ -1169,9 +1170,7 @@ private fun ObsidianLogCard(
 ) {
     val log = logWithCat.log
     val catName = logWithCat.categoryName ?: "Uncategorized"
-    val rawCatColor = remember(logWithCat.categoryColor) {
-        logWithCat.categoryColor?.takeIf { it.isNotBlank() }?.let { parseColor(it) }
-    }
+    val rawCatColor = resolveCategoryColor(logWithCat.categoryName, logWithCat.categoryColor)
     val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val catTextColor = remember(rawCatColor, isDarkSurface) {
         when {
@@ -1235,14 +1234,11 @@ private fun ObsidianLogCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Category pill using its own categoryColor
+                    // Category pill: neutral surface + crisp colored dot (keeps chrome quiet)
                     Surface(
                         shape = CircleShape,
-                        color = rawCatColor?.copy(alpha = 0.14f) ?: MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            rawCatColor?.copy(alpha = 0.35f) ?: MaterialTheme.colorScheme.outlineVariant
-                        )
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -1259,7 +1255,7 @@ private fun ObsidianLogCard(
                             } else if (rawCatColor != null) {
                                 Box(
                                     modifier = Modifier
-                                        .size(6.dp)
+                                        .size(7.dp)
                                         .clip(CircleShape)
                                         .background(rawCatColor)
                                 )
@@ -1269,7 +1265,7 @@ private fun ObsidianLogCard(
                                 fontFamily = GeistFontFamily,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 12.sp,
-                                color = catTextColor ?: MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -1300,17 +1296,6 @@ private fun ObsidianLogCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (log.attachmentPath != null) {
-                        Icon(
-                            imageVector = Icons.Default.AttachFile,
-                            contentDescription = "Has attachment",
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable { onDownloadClick(log.attachmentPath) }
-                        )
-                    }
-
                     Text(
                         text = fmtTimeRelative(log.createdAt),
                         fontFamily = SpaceMonoFontFamily,
@@ -1430,6 +1415,8 @@ private fun ObsidianLogCard(
                     storedFileName = log.attachmentPath.substringAfterLast("/"),
                     attachmentName = log.attachmentName
                 )
+                val attachmentIconColor = resolveAttachmentIconColor()
+                val attachmentNameColor = resolveAttachmentTextColor()
                 Surface(
                     onClick = { onDownloadClick(log.attachmentPath) },
                     shape = CircleShape,
@@ -1445,14 +1432,14 @@ private fun ObsidianLogCard(
                         Icon(
                             imageVector = Icons.Default.Download,
                             contentDescription = "Save attachment",
-                            tint = MaterialTheme.colorScheme.tertiary,
+                            tint = attachmentIconColor,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = displayAttachmentName,
                             fontFamily = SpaceMonoFontFamily,
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.tertiary,
+                            color = attachmentNameColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

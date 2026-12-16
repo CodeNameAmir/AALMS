@@ -5,6 +5,7 @@ import android.net.Uri
 import com.example.myapplication.data.LogWithCategory
 import com.example.myapplication.data.model.ExternalLogEntry
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import java.io.OutputStreamWriter
 import java.text.SimpleDateFormat
@@ -53,12 +54,54 @@ object ImportExportUtils {
         }
     }
 
+    private data class ExportCategoryItem(
+        val id: String? = null,
+        val name: String? = null,
+        val color: String? = null
+    )
+
+    fun importFromJsonContent(content: String): List<ExternalLogEntry>? {
+        return try {
+            val root = JsonParser.parseString(content.trim())
+            val listType = object : TypeToken<List<ExternalLogEntry>>() {}.type
+            if (root.isJsonArray) {
+                gson.fromJson<List<ExternalLogEntry>>(root, listType)
+            } else if (root.isJsonObject) {
+                val obj = root.asJsonObject
+                val logsEl = obj.get("logs") ?: return null
+                val rawLogs: List<ExternalLogEntry> = gson.fromJson(logsEl, listType) ?: emptyList()
+                val catsEl = obj.get("categories")
+                val catList: List<ExportCategoryItem> = if (catsEl != null && catsEl.isJsonArray) {
+                    val catType = object : TypeToken<List<ExportCategoryItem>>() {}.type
+                    gson.fromJson(catsEl, catType) ?: emptyList()
+                } else {
+                    emptyList()
+                }
+                val catById = catList.filter { !it.id.isNullOrBlank() }.associateBy { it.id!! }
+                rawLogs.map { entry ->
+                    val matchedCat = entry.categoryId?.let { catById[it] }
+                    if (matchedCat != null) {
+                        entry.copy(
+                            categoryName = entry.categoryName?.takeIf { it.isNotBlank() } ?: matchedCat.name,
+                            categoryColor = entry.categoryColor?.takeIf { it.isNotBlank() } ?: matchedCat.color
+                        )
+                    } else {
+                        entry
+                    }
+                }
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun importFromJson(context: Context, uri: Uri): List<ExternalLogEntry>? {
         return try {
             context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                val reader = inputStream.bufferedReader()
-                val type = object : TypeToken<List<ExternalLogEntry>>() {}.type
-                gson.fromJson(reader, type)
+                val content = inputStream.bufferedReader().readText()
+                importFromJsonContent(content)
             }
         } catch (e: Exception) {
             null

@@ -317,7 +317,7 @@ fun NewLogCardOverlay(
                         ) {
                             var categoryMenuExpanded by remember { mutableStateOf(false) }
                             val currentCat = categories.find { it.id == selectedCategoryId }
-                            val currentCatColor = currentCat?.let { parseColor(it.color) }
+                            val currentCatColor = currentCat?.let { resolveCategoryColor(it.name, it.color) }
                             Box(modifier = Modifier.weight(1f)) {
                                 Surface(
                                     onClick = { categoryMenuExpanded = true },
@@ -381,6 +381,7 @@ fun NewLogCardOverlay(
                                         }
                                     )
                                     categories.forEach { cat ->
+                                        val catDotColor = resolveCategoryColor(cat.name, cat.color) ?: parseColor(cat.color)
                                         DropdownMenuItem(
                                             text = {
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -388,7 +389,7 @@ fun NewLogCardOverlay(
                                                         modifier = Modifier
                                                             .size(8.dp)
                                                             .clip(CircleShape)
-                                                            .background(parseColor(cat.color))
+                                                            .background(catDotColor)
                                                     )
                                                     Spacer(modifier = Modifier.width(8.dp))
                                                     Text(cat.name, color = MaterialTheme.colorScheme.onSurface)
@@ -600,10 +601,12 @@ fun NewLogCardOverlay(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.Center
                                     ) {
+                                        val attachedIconTint = resolveAttachmentIconColor()
+                                        val attachedFileTextColor = resolveAttachmentTextColor()
                                         Icon(
                                             imageVector = Icons.Default.AttachFile,
                                             contentDescription = null,
-                                            tint = if (attachmentPath != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = if (attachmentPath != null) attachedIconTint else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -611,7 +614,7 @@ fun NewLogCardOverlay(
                                             text = attachmentName ?: attachmentPath?.substringAfterLast("/") ?: "Attach File",
                                             fontFamily = GeistFontFamily,
                                             fontSize = 12.sp,
-                                            color = if (attachmentPath != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (attachmentPath != null) attachedFileTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )

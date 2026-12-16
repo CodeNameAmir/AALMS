@@ -102,11 +102,11 @@ val ObsidianOnSecondary = Color(0xFF003824)
 val ObsidianSecondaryContainer = Color(0xFF00A572)
 val ObsidianOnSecondaryContainer = Color(0xFF002114)
 
-// --- Obsidian Tertiary (Amber / Attachments & URLs) ---
-val ObsidianTertiary = Color(0xFFFFB786)
-val ObsidianOnTertiary = Color(0xFF502400)
-val ObsidianTertiaryContainer = Color(0xFFDF7412)
-val ObsidianOnTertiaryContainer = Color(0xFF351600)
+// --- Obsidian Tertiary (Blue / Attachments & URLs) ---
+val ObsidianTertiary = Color(0xFF60A5FA)
+val ObsidianOnTertiary = Color(0xFF002D6B)
+val ObsidianTertiaryContainer = Color(0xFF2563EB)
+val ObsidianOnTertiaryContainer = Color(0xFFDBEAFE)
 
 // --- Obsidian Error ---
 val ObsidianError = Color(0xFFFFB4AB)

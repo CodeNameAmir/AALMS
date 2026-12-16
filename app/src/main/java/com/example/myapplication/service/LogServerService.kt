@@ -35,6 +35,7 @@ import io.ktor.http.content.PartData
 import io.ktor.http.content.forEachPart
 import io.ktor.http.content.streamProvider
 import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.application.install
@@ -42,6 +43,7 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveMultipart
 import io.ktor.server.request.uri
@@ -58,6 +60,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.util.AttributeKey
 import io.ktor.server.sessions.Sessions
 import io.ktor.server.sessions.clear
 import io.ktor.server.sessions.cookie
@@ -252,6 +255,51 @@ data class UserSummaryResponse(
 data class AdminUsersListResponse(
     val users: List<UserSummaryResponse>
 )
+
+@Serializable
+data class ApiTokenCreateRequest(
+    val name: String
+)
+
+@Serializable
+data class ApiTokenResponse(
+    val id: String,
+    val name: String,
+    val token_prefix: String,
+    val created_at: String? = null,
+    val last_used_at: String? = null,
+    val raw_token: String? = null
+)
+
+@Serializable
+data class WebhookLogRequest(
+    val message: String,
+    val category_id: String? = null,
+    val category: String? = null,
+    val tag_ids: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val pinned: Boolean = false
+)
+
+@Serializable
+data class ExportCategoryItem(
+    val id: String,
+    val name: String,
+    val color: String
+)
+
+@Serializable
+data class ExportJsonPayload(
+    val exported_at: String,
+    val categories: List<ExportCategoryItem>,
+    val logs: List<ExternalLogEntry>
+)
+
+private val ResolvedWebSessionKey = AttributeKey<WebSession>("ResolvedWebSession")
+
+private fun ApplicationCall.resolvedSession(): WebSession? {
+    return attributes.getOrNull(ResolvedWebSessionKey) ?: sessions.get<WebSession>()
+}
 
 class LogServerService : Service() {
 
@@ -462,7 +510,7 @@ class LogServerService : Service() {
                     }
                     routing {
                         intercept(ApplicationCallPipeline.Plugins) {
-                            val session = call.sessions.get<WebSession>()
+                            var session = call.sessions.get<WebSession>()
                             val path = call.request.uri
 
                             val isAuthPath = path.startsWith("/api/login") ||
@@ -470,6 +518,29 @@ class LogServerService : Service() {
                                 path == "/api/config" ||
                                 path == "/login" ||
                                 path.startsWith("/static")
+
+                            if (session == null && path.startsWith("/api") && !isAuthPath) {
+                                val authHeader = call.request.header(HttpHeaders.Authorization)
+                                val bearer = authHeader
+                                    ?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }
+                                    ?.substring(7)
+                                    ?.trim()
+                                val apiKeyHeader = call.request.header("X-API-Key")?.trim()
+                                val rawToken = bearer ?: apiKeyHeader
+                                if (!rawToken.isNullOrBlank()) {
+                                    val matched = logApp.userManager.authenticateLocalApiToken(rawToken)
+                                    if (matched != null) {
+                                        val owner = logDao.getUserById(matched.userId)
+                                        session = WebSession(
+                                            userId = matched.userId,
+                                            databaseMode = DatabaseMode.LOCAL.name,
+                                            username = owner?.username ?: "api",
+                                            localUserId = matched.userId
+                                        )
+                                        call.attributes.put(ResolvedWebSessionKey, session)
+                                    }
+                                }
+                            }
 
                             if (session == null && !isAuthPath && path != "/") {
                                 if (path.startsWith("/api")) {
@@ -747,7 +818,7 @@ class LogServerService : Service() {
                                 }
 
                                 get("/me") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val user = resolveSessionUser(session)
                                     val uname = user?.username ?: session.username.ifBlank { "User" }
                                     call.respond(
@@ -781,7 +852,7 @@ class LogServerService : Service() {
                                 }
 
                                 get("/database-mode") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val (st, msg) = resolveSupabaseConnectionInfo(session)
                                     call.respond(
                                         DatabaseModeResponse(
@@ -794,7 +865,7 @@ class LogServerService : Service() {
                                 }
 
                                 post("/database-mode") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val req = call.receive<DatabaseModeRequest>()
                                     val targetMode = try {
                                         DatabaseMode.valueOf(req.mode)
@@ -890,7 +961,7 @@ class LogServerService : Service() {
                                 }
 
                                 post("/sync") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val direction = call.request.queryParameters["direction"] ?: "local_to_supabase"
                                     val cloudUserId = session.supabaseUserId ?: session.userId
                                     val localUserId = session.localUserId
@@ -921,7 +992,7 @@ class LogServerService : Service() {
                                 }
 
                                 post("/change-password") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val params = call.receive<Map<String, String>>()
                                     val current = params["current_password"] ?: ""
@@ -976,7 +1047,7 @@ class LogServerService : Service() {
                                 }
 
                                 get("/admin/users") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     if (!isAdminSession(session)) {
                                         call.respond(HttpStatusCode.Forbidden, ErrorResponse("Administrator privileges required."))
                                         return@get
@@ -1002,7 +1073,7 @@ class LogServerService : Service() {
                                 }
 
                                 post("/admin/users") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     if (!isAdminSession(session)) {
                                         call.respond(HttpStatusCode.Forbidden, ErrorResponse("Administrator privileges required."))
                                         return@post
@@ -1048,7 +1119,7 @@ class LogServerService : Service() {
                                 }
 
                                 post("/import") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val format = call.request.queryParameters["format"] ?: "json"
                                     val multipart = call.receiveMultipart()
@@ -1063,10 +1134,7 @@ class LogServerService : Service() {
                                                 val content = String(bytes)
                                                 try {
                                                     val externalLogs = when (format) {
-                                                        "json" -> {
-                                                            val type = object : TypeToken<List<ExternalLogEntry>>() {}.type
-                                                            Gson().fromJson<List<ExternalLogEntry>>(content, type)
-                                                        }
+                                                        "json" -> ImportExportUtils.importFromJsonContent(content)
                                                         "csv" -> ImportExportUtils.importFromCsvContent(content)
                                                         else -> null
                                                     }
@@ -1154,7 +1222,7 @@ class LogServerService : Service() {
 
                                 // --- Categories ---
                                 get("/categories") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     try {
                                         val cats = withSupabaseSession(session) {
@@ -1173,7 +1241,7 @@ class LogServerService : Service() {
                                 }
 
                                 post("/categories") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val req = call.receive<CategoryCreateRequest>()
                                     if (req.name.isBlank()) {
@@ -1192,7 +1260,7 @@ class LogServerService : Service() {
                                 }
 
                                 put("/categories/{id}") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@put call.respond(HttpStatusCode.BadRequest)
                                     val req = call.receive<CategoryCreateRequest>()
@@ -1216,7 +1284,7 @@ class LogServerService : Service() {
                                 }
 
                                 delete("/categories/{id}") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
                                     val cat = Category(id = id, userId = session.userId, name = "")
@@ -1228,7 +1296,7 @@ class LogServerService : Service() {
 
                                 // --- Tags ---
                                 get("/tags") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     try {
                                         val tags = withSupabaseSession(session) {
@@ -1247,7 +1315,7 @@ class LogServerService : Service() {
                                 }
 
                                 post("/tags") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val req = call.receive<TagCreateRequest>()
                                     if (req.name.isBlank()) {
@@ -1272,7 +1340,7 @@ class LogServerService : Service() {
                                 }
 
                                 put("/tags/{id}") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@put call.respond(HttpStatusCode.BadRequest)
                                     val req = call.receive<TagCreateRequest>()
@@ -1297,7 +1365,7 @@ class LogServerService : Service() {
                                 }
 
                                 delete("/tags/{id}") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
                                     val tag = Tag(id = id, userId = session.userId, name = "")
@@ -1309,7 +1377,7 @@ class LogServerService : Service() {
 
                                 // --- Logs ---
                                 get("/logs") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val q = call.request.queryParameters["q"] ?: ""
                                     val tagId = call.request.queryParameters["tag_id"] ?: ""
@@ -1356,7 +1424,7 @@ class LogServerService : Service() {
                                 }
 
                                 sse("/logs/stream") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     logFlow.collect { log ->
                                         if (log.user_id == session.userId) {
                                             send(ServerSentEvent(data = Json.encodeToString(log)))
@@ -1365,7 +1433,7 @@ class LogServerService : Service() {
                                 }
 
                                 post("/logs") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val req = call.receive<LogCreateRequest>()
                                     if (req.message.isBlank()) {
@@ -1391,7 +1459,7 @@ class LogServerService : Service() {
                                 }
 
                                 put("/logs/{id}") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@put call.respond(HttpStatusCode.BadRequest)
                                     val req = call.receive<LogCreateRequest>()
@@ -1419,7 +1487,7 @@ class LogServerService : Service() {
                                 }
 
                                 post("/logs/{id}/pin") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@post call.respond(HttpStatusCode.BadRequest)
                                     withSupabaseSession(session) {
@@ -1436,7 +1504,7 @@ class LogServerService : Service() {
                                 }
 
                                 delete("/logs/{id}") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
                                     withSupabaseSession(session) {
@@ -1446,7 +1514,7 @@ class LogServerService : Service() {
                                 }
 
                                 post("/logs/{id}/attachments") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val logId = call.parameters["id"] ?: return@post call.respond(HttpStatusCode.BadRequest)
                                     val multipart = call.receiveMultipart()
@@ -1483,7 +1551,7 @@ class LogServerService : Service() {
                                 }
 
                                 delete("/logs/{id}/attachments") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val logId = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
                                     withSupabaseSession(session) {
@@ -1515,7 +1583,7 @@ class LogServerService : Service() {
                                 }
 
                                 get("/export") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val format = call.request.queryParameters["format"] ?: "json"
                                     val logs = withSupabaseSession(session) {
@@ -1547,14 +1615,192 @@ class LogServerService : Service() {
                                         val externalLogs = logs.map {
                                             with(ImportExportUtils) { it.toExternal() }
                                         }
+                                        val usedCategories = logs
+                                            .filter { !it.log.categoryId.isNullOrBlank() }
+                                            .distinctBy { it.log.categoryId }
+                                            .map {
+                                                ExportCategoryItem(
+                                                    id = it.log.categoryId!!,
+                                                    name = it.categoryName ?: "Uncategorized",
+                                                    color = it.categoryColor ?: "#3b82f6"
+                                                )
+                                            }
+                                        val payload = ExportJsonPayload(
+                                            exported_at = formatIsoUtc(System.currentTimeMillis()),
+                                            categories = usedCategories,
+                                            logs = externalLogs
+                                        )
                                         call.response.header(
                                             HttpHeaders.ContentDisposition,
                                             ContentDisposition.Attachment
                                                 .withParameter(ContentDisposition.Parameters.FileName, "export_${System.currentTimeMillis()}.json")
                                                 .toString()
                                         )
-                                        call.respondText(ImportExportUtils.gson.toJson(externalLogs), ContentType.Application.Json)
+                                        call.respondText(ImportExportUtils.gson.toJson(payload), ContentType.Application.Json)
                                     }
+                                }
+
+                                // --- API Tokens & Webhook ---
+                                get("/tokens") {
+                                    val session = call.resolvedSession()!!
+                                    val mode = getCurrentMode(session)
+                                    try {
+                                        val list = if (mode == DatabaseMode.SUPABASE && SupabaseManager.isConfigured()) {
+                                            withSupabaseSession(session) {
+                                                repository.supabaseLogService.listApiTokens().map {
+                                                    ApiTokenResponse(
+                                                        id = it.id,
+                                                        name = it.name,
+                                                        token_prefix = it.tokenPrefix,
+                                                        created_at = it.createdAt,
+                                                        last_used_at = it.lastUsedAt,
+                                                        raw_token = it.rawToken
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            logApp.userManager.listLocalApiTokens(session.userId).map {
+                                                ApiTokenResponse(
+                                                    id = it.id,
+                                                    name = it.name,
+                                                    token_prefix = it.tokenPrefix,
+                                                    created_at = it.createdAt,
+                                                    last_used_at = it.lastUsedAt
+                                                )
+                                            }
+                                        }
+                                        call.respond(list)
+                                    } catch (e: Exception) {
+                                        call.respond(
+                                            HttpStatusCode.InternalServerError,
+                                            ErrorResponse(e.message ?: "Failed to load API tokens")
+                                        )
+                                    }
+                                }
+
+                                post("/tokens") {
+                                    val session = call.resolvedSession()!!
+                                    val mode = getCurrentMode(session)
+                                    val req = call.receive<ApiTokenCreateRequest>()
+                                    val cleanName = req.name.trim()
+                                    if (cleanName.isBlank()) {
+                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Token name is required"))
+                                        return@post
+                                    }
+                                    try {
+                                        val created = if (mode == DatabaseMode.SUPABASE && SupabaseManager.isConfigured()) {
+                                            withSupabaseSession(session) {
+                                                val dto = repository.supabaseLogService.createApiToken(cleanName)
+                                                dto?.let {
+                                                    ApiTokenResponse(
+                                                        id = it.id,
+                                                        name = it.name,
+                                                        token_prefix = it.tokenPrefix,
+                                                        created_at = it.createdAt,
+                                                        last_used_at = it.lastUsedAt,
+                                                        raw_token = it.rawToken
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            val (entry, raw) = logApp.userManager.createLocalApiToken(session.userId, cleanName)
+                                            ApiTokenResponse(
+                                                id = entry.id,
+                                                name = entry.name,
+                                                token_prefix = entry.tokenPrefix,
+                                                created_at = entry.createdAt,
+                                                last_used_at = entry.lastUsedAt,
+                                                raw_token = raw
+                                            )
+                                        }
+                                        if (created != null) {
+                                            call.respond(HttpStatusCode.Created, created)
+                                        } else {
+                                            call.respond(HttpStatusCode.InternalServerError, ErrorResponse("Failed to create token"))
+                                        }
+                                    } catch (e: Exception) {
+                                        call.respond(HttpStatusCode.InternalServerError, ErrorResponse(e.message ?: "Failed to create token"))
+                                    }
+                                }
+
+                                delete("/tokens/{id}") {
+                                    val session = call.resolvedSession()!!
+                                    val mode = getCurrentMode(session)
+                                    val id = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
+                                    try {
+                                        val ok = if (mode == DatabaseMode.SUPABASE && SupabaseManager.isConfigured()) {
+                                            withSupabaseSession(session) {
+                                                repository.supabaseLogService.deleteApiToken(id)
+                                            }
+                                        } else {
+                                            logApp.userManager.deleteLocalApiToken(session.userId, id)
+                                        }
+                                        call.respond(SuccessResponse(ok))
+                                    } catch (e: Exception) {
+                                        call.respond(HttpStatusCode.InternalServerError, ErrorResponse(e.message ?: "Failed to delete token"))
+                                    }
+                                }
+
+                                post("/webhook") {
+                                    val session = call.resolvedSession()!!
+                                    val mode = getCurrentMode(session)
+                                    val req = call.receive<WebhookLogRequest>()
+                                    if (req.message.isBlank()) {
+                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Message is required"))
+                                        return@post
+                                    }
+                                    val apiResponse = withSupabaseSession(session) {
+                                        var resolvedCatId = req.category_id?.takeIf { it.isNotBlank() }
+                                        if (resolvedCatId == null && !req.category.isNullOrBlank()) {
+                                            val cats = repository.getAllCategoriesForMode(session.userId, mode).first()
+                                            val existingCat = cats.find { it.name.equals(req.category.trim(), ignoreCase = true) }
+                                            resolvedCatId = existingCat?.id ?: repository.insertCategoryForMode(
+                                                Category(
+                                                    userId = session.userId,
+                                                    name = req.category.trim(),
+                                                    color = "#3b82f6"
+                                                ),
+                                                mode
+                                            )
+                                        }
+
+                                        val tagIds = req.tag_ids.toMutableSet()
+                                        if (req.tags.isNotEmpty()) {
+                                            val existingTags = repository.getAllTagsForMode(session.userId, mode).first().toMutableList()
+                                            for (rawTag in req.tags) {
+                                                val clean = rawTag.trim().removePrefix("#").trim()
+                                                if (clean.isBlank()) continue
+                                                val found = existingTags.find { it.name.equals(clean, ignoreCase = true) }
+                                                if (found != null) {
+                                                    tagIds.add(found.id)
+                                                } else {
+                                                    val newTag = Tag(
+                                                        userId = session.userId,
+                                                        name = clean,
+                                                        color = "#64748b"
+                                                    )
+                                                    val newId = repository.insertTagForMode(newTag, mode)
+                                                    existingTags.add(newTag.copy(id = newId))
+                                                    tagIds.add(newId)
+                                                }
+                                            }
+                                        }
+
+                                        val now = System.currentTimeMillis()
+                                        val log = LogEntry(
+                                            id = UUID.randomUUID().toString(),
+                                            userId = session.userId,
+                                            message = req.message.trim(),
+                                            categoryId = resolvedCatId,
+                                            pinned = req.pinned,
+                                            createdAt = now,
+                                            updatedAt = now
+                                        )
+                                        val id = repository.insertLogForMode(log, tagIds.toList(), mode)
+                                        buildLogApiResponse(log.copy(id = id), session.userId, mode)
+                                    }
+                                    _logFlow.emit(apiResponse)
+                                    call.respond(HttpStatusCode.Created, apiResponse)
                                 }
 
                                 post("/logout") {
@@ -1569,7 +1815,7 @@ class LogServerService : Service() {
                                 }
 
                                 get("/stats") {
-                                    val session = call.sessions.get<WebSession>()!!
+                                    val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     try {
                                         val response = withSupabaseSession(session) {

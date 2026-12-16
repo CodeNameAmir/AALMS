@@ -267,6 +267,7 @@ fun AddEditLogScreen(
                                 }
                             )
                             categories.forEach { cat ->
+                                val catDotColor = resolveCategoryColor(cat.name, cat.color) ?: parseColor(cat.color)
                                 DropdownMenuItem(
                                     text = {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -274,7 +275,7 @@ fun AddEditLogScreen(
                                                 modifier = Modifier
                                                     .size(8.dp)
                                                     .clip(CircleShape)
-                                                    .background(parseColor(cat.color))
+                                                    .background(catDotColor)
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(cat.name, color = MaterialTheme.colorScheme.onSurface)
@@ -506,14 +507,15 @@ fun AddEditLogScreen(
 
                     if (attachmentPath != null) {
                         val displayFileName = attachmentName ?: attachmentPath?.substringAfterLast("/") ?: "Attachment"
+                        val fileTextColor = resolveAttachmentTextColor()
                         Surface(
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
                             shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Text(
                                 text = "File: $displayFileName",
-                                color = MaterialTheme.colorScheme.primary,
+                                color = fileTextColor,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,

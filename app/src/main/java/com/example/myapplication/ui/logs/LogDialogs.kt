@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +48,29 @@ fun parseColor(colorString: String): Color {
     } catch (_: Exception) {
         Color(0xFF8C909F)
     }
+}
+
+@Composable
+fun resolveCategoryColor(categoryName: String?, storedColorHex: String?): Color? {
+    if (categoryName.equals("General", ignoreCase = true)) {
+        val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+        return if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
+    }
+    return storedColorHex?.takeIf { it.isNotBlank() }?.let { parseColor(it) }
+}
+
+@Composable
+fun resolveAttachmentIconColor(): Color {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val accentColor = if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
+    return lerp(MaterialTheme.colorScheme.onSurface, accentColor, if (isDark) 0.62f else 0.78f)
+}
+
+@Composable
+fun resolveAttachmentTextColor(): Color {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val accentColor = if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary
+    return lerp(MaterialTheme.colorScheme.onSurface, accentColor, if (isDark) 0.36f else 0.60f)
 }
 
 fun startServer(context: Context, port: Int) {
@@ -506,11 +530,12 @@ fun DeleteCategoryDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             selectedCategory?.let { cat ->
+                                val dotColor = resolveCategoryColor(cat.name, cat.color) ?: parseColor(cat.color)
                                 Box(
                                     modifier = Modifier
                                         .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(parseColor(cat.color))
+                                        .background(dotColor)
                                 )
                             }
                             Text(selectedCategory?.name ?: "Select Category")
@@ -522,6 +547,7 @@ fun DeleteCategoryDialog(
                         modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     ) {
                         categories.forEach { cat ->
+                            val dotColor = resolveCategoryColor(cat.name, cat.color) ?: parseColor(cat.color)
                             DropdownMenuItem(
                                 text = {
                                     Row(
@@ -532,7 +558,7 @@ fun DeleteCategoryDialog(
                                             modifier = Modifier
                                                 .size(8.dp)
                                                 .clip(CircleShape)
-                                                .background(parseColor(cat.color))
+                                                .background(dotColor)
                                         )
                                         Text(cat.name, color = MaterialTheme.colorScheme.onSurface)
                                     }
