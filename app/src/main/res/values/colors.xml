@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="black">#0d0d0d</color>
+    <color name="obsidian_bg">#111318</color>
+    <color name="splash_bg_light">#F5F7FA</color>
 </resources>

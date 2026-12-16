@@ -10,7 +10,7 @@ data class ExternalLogEntry(
     @SerializedName("user_id") @SerialName("user_id") val userId: String? = null,
     @SerializedName("message") @SerialName("message") val message: String,
     @SerializedName("category_id") @SerialName("category_id") val categoryId: String? = null,
-    @SerializedName("category_name") @SerialName("category_name") val categoryName: String? = null,
+    @SerializedName(value = "category_name", alternate = ["category"]) @SerialName("category_name") val categoryName: String? = null,
     @SerializedName("category_color") @SerialName("category_color") val categoryColor: String? = null,
     @SerializedName("tags") @SerialName("tags") val tags: List<String> = emptyList(),
     @SerializedName("pinned") @SerialName("pinned") val pinned: Boolean = false,

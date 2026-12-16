@@ -207,10 +207,22 @@ data class StatsApiResponse(
 )
 
 @Serializable
+data class ImportedPreviewRecord(
+    val message: String,
+    val category: String? = null,
+    val tags: List<String> = emptyList(),
+    val status: String = "imported"
+)
+
+@Serializable
 data class ImportResponse(
     val imported: Int,
     val skipped: Int,
-    val failed: Int
+    val failed: Int,
+    val total: Int = imported + skipped + failed,
+    val categories: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val preview_records: List<ImportedPreviewRecord> = emptyList()
 )
 
 @Serializable
@@ -1126,6 +1138,10 @@ class LogServerService : Service() {
                                     var imported = 0
                                     var skipped = 0
                                     var failed = 0
+                                    var parseError = false
+                                    val usedCategories = linkedSetOf<String>()
+                                    val usedTags = linkedSetOf<String>()
+                                    val previewRecords = mutableListOf<ImportedPreviewRecord>()
 
                                     withSupabaseSession(session) {
                                         multipart.forEachPart { part ->
@@ -1139,24 +1155,49 @@ class LogServerService : Service() {
                                                         else -> null
                                                     }
 
-                                                    if (externalLogs != null) {
+                                                    if (externalLogs == null) {
+                                                        parseError = true
+                                                    } else if (externalLogs.isNotEmpty()) {
+                                                        val categories = repository.getAllCategoriesForMode(session.userId, mode).first().toMutableList()
+                                                        val tags = repository.getAllTagsForMode(session.userId, mode).first().toMutableList()
+
                                                         if (mode == DatabaseMode.SUPABASE) {
                                                             val res = repository.supabaseLogService.importLogsToCms(externalLogs)
                                                             imported += res.imported
                                                             skipped += res.skipped
                                                             failed += res.failed
+                                                            for (l in externalLogs) {
+                                                                val matchedCatName = l.categoryName?.takeIf { it.isNotBlank() }
+                                                                    ?: l.categoryId?.let { cid -> categories.find { it.id == cid }?.name }
+                                                                    ?: "Uncategorized"
+                                                                val cleanTags = l.tags.map { it.trim().removePrefix("#").trim() }.filter { it.isNotEmpty() }.distinct()
+                                                                usedCategories.add(matchedCatName)
+                                                                usedTags.addAll(cleanTags)
+                                                                if (previewRecords.size < 50) {
+                                                                    previewRecords.add(
+                                                                        ImportedPreviewRecord(
+                                                                            message = l.message,
+                                                                            category = matchedCatName,
+                                                                            tags = cleanTags,
+                                                                            status = "imported"
+                                                                        )
+                                                                    )
+                                                                }
+                                                            }
                                                         } else {
-                                                            val categories = repository.getAllCategoriesForMode(session.userId, mode).first().toMutableList()
-                                                            val tags = repository.getAllTagsForMode(session.userId, mode).first().toMutableList()
-
                                                             for (l in externalLogs) {
                                                                 try {
                                                                     var catId: String? = null
+                                                                    var resolvedCatName = "Uncategorized"
                                                                     if (!l.categoryId.isNullOrBlank() && categories.any { it.id == l.categoryId }) {
                                                                         catId = l.categoryId
+                                                                        resolvedCatName = categories.find { it.id == l.categoryId }?.name ?: "Uncategorized"
                                                                     } else if (!l.categoryName.isNullOrBlank() && !l.categoryName.equals("Uncategorized", ignoreCase = true)) {
                                                                         val existingCat = categories.find { it.name.equals(l.categoryName, ignoreCase = true) }
-                                                                        catId = existingCat?.id ?: run {
+                                                                        if (existingCat != null) {
+                                                                            catId = existingCat.id
+                                                                            resolvedCatName = existingCat.name
+                                                                        } else {
                                                                             val newCat = Category(
                                                                                 userId = session.userId,
                                                                                 name = l.categoryName,
@@ -1165,26 +1206,27 @@ class LogServerService : Service() {
                                                                             val newId = repository.insertCategoryForMode(newCat, mode)
                                                                             val savedCat = newCat.copy(id = newId)
                                                                             categories.add(savedCat)
-                                                                            newId
+                                                                            catId = newId
+                                                                            resolvedCatName = savedCat.name
                                                                         }
                                                                     }
 
-                                                                    val resolvedTagIds = l.tags.map { it.trim() }
+                                                                    val cleanTags = l.tags.map { it.trim().removePrefix("#").trim() }
                                                                         .filter { it.isNotEmpty() }
                                                                         .distinct()
-                                                                        .map { tagName ->
-                                                                            val existingTag = tags.find { it.name.equals(tagName, ignoreCase = true) }
-                                                                            existingTag?.id ?: run {
-                                                                                val newTag = Tag(
-                                                                                    userId = session.userId,
-                                                                                    name = tagName,
-                                                                                    color = "#64748b"
-                                                                                )
-                                                                                val newTagId = repository.insertTagForMode(newTag, mode)
-                                                                                tags.add(newTag.copy(id = newTagId))
-                                                                                newTagId
-                                                                            }
+                                                                    val resolvedTagIds = cleanTags.map { tagName ->
+                                                                        val existingTag = tags.find { it.name.equals(tagName, ignoreCase = true) }
+                                                                        existingTag?.id ?: run {
+                                                                            val newTag = Tag(
+                                                                                userId = session.userId,
+                                                                                name = tagName,
+                                                                                color = "#64748b"
+                                                                            )
+                                                                            val newTagId = repository.insertTagForMode(newTag, mode)
+                                                                            tags.add(newTag.copy(id = newTagId))
+                                                                            newTagId
                                                                         }
+                                                                    }
 
                                                                     val createdTs = ImportExportUtils.parseTimestamp(l.createdAt)
                                                                     val updatedTs = ImportExportUtils.parseTimestamp(l.updatedAt)
@@ -1204,6 +1246,18 @@ class LogServerService : Service() {
 
                                                                     repository.insertLogForMode(log, resolvedTagIds, mode)
                                                                     imported++
+                                                                    usedCategories.add(resolvedCatName)
+                                                                    usedTags.addAll(cleanTags)
+                                                                    if (previewRecords.size < 50) {
+                                                                        previewRecords.add(
+                                                                            ImportedPreviewRecord(
+                                                                                message = l.message,
+                                                                                category = resolvedCatName,
+                                                                                tags = cleanTags,
+                                                                                status = "imported"
+                                                                            )
+                                                                        )
+                                                                    }
                                                                 } catch (_: Exception) {
                                                                     failed++
                                                                 }
@@ -1217,7 +1271,21 @@ class LogServerService : Service() {
                                             part.dispose()
                                         }
                                     }
-                                    call.respond(ImportResponse(imported = imported, skipped = skipped, failed = failed))
+                                    if (parseError && imported == 0 && skipped == 0 && failed == 0) {
+                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid ${format.uppercase()} import format"))
+                                    } else {
+                                        call.respond(
+                                            ImportResponse(
+                                                imported = imported,
+                                                skipped = skipped,
+                                                failed = failed,
+                                                total = imported + skipped + failed,
+                                                categories = usedCategories.toList(),
+                                                tags = usedTags.toList(),
+                                                preview_records = previewRecords
+                                            )
+                                        )
+                                    }
                                 }
 
                                 // --- Categories ---
