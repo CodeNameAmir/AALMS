@@ -85,31 +85,129 @@ textarea{
   transform:scale(.95);
 }
 .btn:disabled{opacity:.42; cursor:not-allowed}
-@keyframes btnSuccessPop{
-  0%{transform:scale(.94)}
-  45%{transform:scale(1.04)}
-  100%{transform:scale(1)}
+@keyframes animCopySnap{
+  0%{transform:translateX(-3px) scale(.94)}
+  50%{transform:translateX(1px) scale(1.04)}
+  100%{transform:translateX(0) scale(1)}
 }
 @keyframes checkDraw{
   from{stroke-dashoffset:20}
   to{stroke-dashoffset:0}
 }
-.btn.btn-feedback-ok{
-  animation:btnSuccessPop .32s cubic-bezier(.22,1,.36,1);
+@keyframes animPinTack{
+  0%{transform:translateY(-5px) rotate(-18deg) scale(.9)}
+  55%{transform:translateY(2px) rotate(2deg) scale(1.1)}
+  100%{transform:translateY(0) rotate(0deg) scale(1)}
+}
+@keyframes animPinLift{
+  0%{transform:translateY(2px) scale(.95)}
+  50%{transform:translateY(-4px) rotate(8deg) scale(1.05)}
+  100%{transform:translateY(0) rotate(0deg) scale(1)}
+}
+@keyframes animFolderSlide{
+  0%{transform:translateX(-7px) scale(.92); opacity:.6}
+  60%{transform:translateX(2px) scale(1.05); opacity:1}
+  100%{transform:translateX(0) scale(1); opacity:1}
+}
+@keyframes animTagStamp{
+  0%{transform:rotate(-20deg) scale(.8)}
+  55%{transform:rotate(7deg) scale(1.14)}
+  100%{transform:rotate(0deg) scale(1)}
+}
+@keyframes animExportDrop{
+  0%{transform:translateY(-6px); opacity:.5}
+  60%{transform:translateY(2px); opacity:1}
+  100%{transform:translateY(0); opacity:1}
+}
+@keyframes animRefreshFinish{
+  0%{transform:rotate(-45deg) scale(.92)}
+  60%{transform:rotate(12deg) scale(1.08)}
+  100%{transform:rotate(0deg) scale(1)}
+}
+.btn.btn-feedback-ok,
+.btn.btn-feedback-copy,
+.btn.btn-feedback-pin,
+.btn.btn-feedback-unpin,
+.btn.btn-feedback-category,
+.btn.btn-feedback-tag,
+.btn.btn-feedback-export{
+  opacity:1 !important;
+}
+.btn.btn-feedback-ok,
+.btn.btn-feedback-copy{
+  animation:animCopySnap .3s cubic-bezier(.22,1,.36,1);
   background:rgba(16,185,129,.14) !important;
   border-color:rgba(16,185,129,.45) !important;
   color:#34d399 !important;
-  opacity:1 !important;
 }
-.btn.btn-feedback-ok svg{
+.btn.btn-feedback-ok svg,
+.btn.btn-feedback-copy svg{
   stroke-dasharray:20;
-  animation:checkDraw .25s ease forwards;
+  animation:checkDraw .26s ease forwards;
 }
-:root[data-theme="light"] .btn.btn-feedback-ok{
+.btn.btn-feedback-pin{
+  background:rgba(245,158,11,.15) !important;
+  border-color:rgba(245,158,11,.5) !important;
+  color:#fbbf24 !important;
+}
+.btn.btn-feedback-pin svg{animation:animPinTack .36s cubic-bezier(.22,1,.36,1)}
+.btn.btn-feedback-unpin{
+  background:var(--bg-3) !important;
+  border-color:var(--hover-border) !important;
+  color:var(--text) !important;
+}
+.btn.btn-feedback-unpin svg{animation:animPinLift .34s cubic-bezier(.22,1,.36,1)}
+.btn.btn-feedback-category{
+  background:rgba(59,130,246,.14) !important;
+  border-color:rgba(59,130,246,.48) !important;
+  color:#60a5fa !important;
+}
+.btn.btn-feedback-category svg{animation:animFolderSlide .34s cubic-bezier(.22,1,.36,1)}
+.btn.btn-feedback-tag{
+  background:rgba(139,92,246,.15) !important;
+  border-color:rgba(139,92,246,.48) !important;
+  color:#a78bfa !important;
+}
+.btn.btn-feedback-tag svg{animation:animTagStamp .36s cubic-bezier(.22,1,.36,1)}
+.btn.btn-feedback-export{
+  background:rgba(6,182,212,.14) !important;
+  border-color:rgba(6,182,212,.48) !important;
+  color:#22d3ee !important;
+}
+.btn.btn-feedback-export svg{animation:animExportDrop .34s cubic-bezier(.22,1,.36,1)}
+:root[data-theme="light"] .btn.btn-feedback-ok,
+:root[data-theme="light"] .btn.btn-feedback-copy{
   background:rgba(5,150,105,.12) !important;
   border-color:rgba(5,150,105,.45) !important;
   color:#059669 !important;
 }
+:root[data-theme="light"] .btn.btn-feedback-pin{
+  background:rgba(217,119,6,.12) !important;
+  border-color:rgba(217,119,6,.45) !important;
+  color:#d97706 !important;
+}
+:root[data-theme="light"] .btn.btn-feedback-category{
+  background:rgba(37,99,235,.10) !important;
+  border-color:rgba(37,99,235,.42) !important;
+  color:#2563eb !important;
+}
+:root[data-theme="light"] .btn.btn-feedback-tag{
+  background:rgba(124,58,237,.10) !important;
+  border-color:rgba(124,58,237,.42) !important;
+  color:#7c3aed !important;
+}
+:root[data-theme="light"] .btn.btn-feedback-export{
+  background:rgba(8,145,178,.10) !important;
+  border-color:rgba(8,145,178,.42) !important;
+  color:#0891b2 !important;
+}
+.btn-add-log .plus-glyph{
+  display:inline-block;
+  transition:transform .22s cubic-bezier(.22,1,.36,1);
+}
+.btn-add-log:hover .plus-glyph{transform:rotate(90deg)}
+.btn-danger svg{transition:transform .18s cubic-bezier(.22,1,.36,1)}
+.btn-danger:hover:not(:disabled) svg{transform:rotate(-8deg) scale(1.06)}
 .btn-primary{
   background:var(--btn-primary-bg); border-color:var(--btn-primary-border);
   color:#fff; font-weight:600;
@@ -124,6 +222,7 @@ textarea{
   color:#93c5fd !important;
 }
 .refresh-btn.spinning svg{animation:ptrSpin .75s linear infinite}
+.refresh-btn.refresh-done svg{animation:animRefreshFinish .42s cubic-bezier(.22,1,.36,1)}
 @keyframes ptrSpin{to{transform:rotate(360deg)}}
 .ptr-bar{
   display:flex; justify-content:center; align-items:center;
@@ -1174,8 +1273,8 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
       </div>
 
       <div class="toolbar">
-        <button type="button" class="btn btn-primary" id="btnAddLog">
-          <span>+</span><span>Add Log</span>
+        <button type="button" class="btn btn-primary btn-add-log" id="btnAddLog">
+          <span class="plus-glyph">+</span><span>Add Log</span>
         </button>
         <button type="button" class="btn refresh-btn" id="btnRefreshLogs" title="Refresh logs" aria-label="Refresh logs">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
@@ -1332,7 +1431,7 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
             <div id="logEmptyTitle" class="empty-title">No logs yet</div>
             <div id="logEmptySub" class="empty-sub">Create your first log entry to get started.</div>
             <div class="empty-actions">
-              <button type="button" class="btn btn-primary" id="btnEmptyAddLog">+ Add Log</button>
+              <button type="button" class="btn btn-primary btn-add-log" id="btnEmptyAddLog"><span class="plus-glyph">+</span><span>Add Log</span></button>
               <button type="button" class="btn hidden" id="btnEmptyClearFilters">Clear Filters</button>
             </div>
           </div>
@@ -2599,9 +2698,23 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
     });
   }
 
+  const FEEDBACK_CLASSES = [
+    'btn-feedback-ok',
+    'btn-feedback-copy',
+    'btn-feedback-pin',
+    'btn-feedback-unpin',
+    'btn-feedback-category',
+    'btn-feedback-tag',
+    'btn-feedback-export'
+  ];
+
+  function isBtnAnimating(btn) {
+    return !!btn && FEEDBACK_CLASSES.some(c => btn.classList.contains(c));
+  }
+
   function syncPinToggleButton() {
     const pinBtn = $('#bulkPinToggleBtn');
-    if (!pinBtn || pinBtn.classList.contains('btn-feedback-ok')) return;
+    if (!pinBtn || isBtnAnimating(pinBtn)) return;
     const selectedLogs = getSelectedLogsInOrder();
     const allPinned = selectedLogs.length > 0 && selectedLogs.every(l => !!l.pinned);
     const pinLabel = $('#bulkPinLabel');
@@ -2697,27 +2810,96 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
     return svg;
   }
 
+  function svgFolderIcon() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '13'); svg.setAttribute('height', '13');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z');
+    svg.appendChild(p);
+    return svg;
+  }
+
+  function svgTagHashIcon() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '13'); svg.setAttribute('height', '13');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2.2');
+    svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
+    for (const [x1, y1, x2, y2] of [[4,9,20,9],[4,15,20,15],[10,3,8,21],[16,3,14,21]]) {
+      const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      l.setAttribute('x1', x1); l.setAttribute('y1', y1);
+      l.setAttribute('x2', x2); l.setAttribute('y2', y2);
+      svg.appendChild(l);
+    }
+    return svg;
+  }
+
+  function svgExportIcon() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '13'); svg.setAttribute('height', '13');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round');
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4');
+    const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    poly.setAttribute('points', '7 10 12 15 17 10');
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', '12'); line.setAttribute('x2', '12');
+    line.setAttribute('y1', '15'); line.setAttribute('y2', '3');
+    svg.appendChild(p);
+    svg.appendChild(poly);
+    svg.appendChild(line);
+    return svg;
+  }
+
+  function buildFeedbackIcon(variant) {
+    if (variant === 'pin') {
+      const s = createPinSvg(false);
+      s.setAttribute('width', '13'); s.setAttribute('height', '13');
+      return s;
+    }
+    if (variant === 'unpin') {
+      const s = createPinSvg(true);
+      s.setAttribute('width', '13'); s.setAttribute('height', '13');
+      return s;
+    }
+    if (variant === 'category') return svgFolderIcon();
+    if (variant === 'tag') return svgTagHashIcon();
+    if (variant === 'export') return svgExportIcon();
+    return svgCheckIcon();
+  }
+
   const btnFeedbackTimers = new WeakMap();
   const btnOriginalContent = new WeakMap();
 
-  function flashBtnFeedback(btn, labelText, withCheck = true, duration = 1800) {
+  function flashBtnFeedback(btn, labelText, opts = true, durationArg = 1800) {
     if (!btn) return;
     if (!btnOriginalContent.has(btn)) {
       btnOriginalContent.set(btn, Array.from(btn.childNodes).map(n => n.cloneNode(true)));
     }
+    const isObj = opts && typeof opts === 'object';
+    const withIcon = isObj ? (opts.withIcon !== false) : (opts !== false);
+    const variant = isObj ? (opts.variant || 'ok') : 'ok';
+    const duration = isObj ? (opts.duration || 1800) : durationArg;
+    const cls = 'btn-feedback-' + variant;
+
     const prevTimer = btnFeedbackTimers.get(btn);
     if (prevTimer) clearTimeout(prevTimer);
 
-    btn.classList.remove('btn-feedback-ok');
+    for (const c of FEEDBACK_CLASSES) btn.classList.remove(c);
     void btn.offsetWidth;
-    btn.classList.add('btn-feedback-ok');
+    btn.classList.add(cls);
     if (labelText != null) {
       btn.textContent = '';
-      if (withCheck) btn.appendChild(svgCheckIcon());
+      if (withIcon) btn.appendChild(buildFeedbackIcon(variant));
       btn.appendChild(el('span', {}, [labelText]));
     }
     const t = setTimeout(() => {
-      btn.classList.remove('btn-feedback-ok');
+      for (const c of FEEDBACK_CLASSES) btn.classList.remove(c);
       const saved = btnOriginalContent.get(btn);
       if (saved && labelText != null) {
         btn.textContent = '';
@@ -2792,7 +2974,7 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
           })
         })));
       }
-      flashBtnFeedback(btn, targetPinned ? 'Pinned' : 'Unpinned');
+      flashBtnFeedback(btn, targetPinned ? 'Pinned' : 'Unpinned', { variant: targetPinned ? 'pin' : 'unpin' });
       await loadLogs({ preserveSelection: true, showSkeleton: false });
       loadStats(true);
     } catch (e) { toast(e.message, 'error'); }
@@ -2817,7 +2999,7 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
           pinned: !!l.pinned
         })
       })));
-      flashBtnFeedback($('#bulkCatTriggerBtn'), 'Moved');
+      flashBtnFeedback($('#bulkCatTriggerBtn'), 'Moved', { variant: 'category' });
       await loadLogs({ preserveSelection: true, showSkeleton: false });
       loadStats(true);
     } catch (err) { toast(err.message, 'error'); }
@@ -2868,7 +3050,7 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
       $('#bulkTagInput').value = '';
       $('#bulkTagApplyBtn').disabled = true;
       closeAllBulkPopovers();
-      flashBtnFeedback($('#bulkTagTriggerBtn'), 'Tagged');
+      flashBtnFeedback($('#bulkTagTriggerBtn'), 'Tagged', { variant: 'tag' });
       await loadLogs({ preserveSelection: true, showSkeleton: false });
       loadStats(true);
     } catch (err) { toast(err.message, 'error'); }
@@ -2898,7 +3080,7 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
       JSON.stringify(payload, null, 2),
       'application/json'
     );
-    flashBtnFeedback($('#bulkExportTriggerBtn'), 'Exported');
+    flashBtnFeedback($('#bulkExportTriggerBtn'), 'Exported', { variant: 'export' });
   });
 
   $('#bulkExportCsvBtn').addEventListener('click', () => {
@@ -2931,7 +3113,7 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
       lines.join('\n') + '\n',
       'text/csv;charset=utf-8'
     );
-    flashBtnFeedback($('#bulkExportTriggerBtn'), 'Exported');
+    flashBtnFeedback($('#bulkExportTriggerBtn'), 'Exported', { variant: 'export' });
   });
 
   $('#bulkDeleteBtn').addEventListener('click', async () => {
@@ -3490,7 +3672,7 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
     const btn = isObj ? opts.btn : null;
     const copiedLabel = isObj ? (opts.copiedLabel || 'Copied!') : opts;
     const onSuccess = () => {
-      if (btn) flashBtnFeedback(btn, copiedLabel, true, 1800);
+      if (btn) flashBtnFeedback(btn, copiedLabel, { variant: 'copy', duration: 1800 });
       else toast(copiedLabel, 'ok');
     };
     if (navigator.clipboard && window.isSecureContext) {
@@ -3517,7 +3699,7 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
     try {
       const ok = document.execCommand('copy');
       if (ok) {
-        if (btn) flashBtnFeedback(btn, copiedLabel, true, 1800);
+        if (btn) flashBtnFeedback(btn, copiedLabel, { variant: 'copy', duration: 1800 });
         else toast(copiedLabel, 'ok');
       } else {
         toast('Copy failed', 'error');
@@ -3889,10 +4071,12 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
 
   // =========== Data Export / Import inside Settings ===========
   $('#btnSettingsExportJson').addEventListener('click', () => {
+    flashBtnFeedback($('#btnSettingsExportJson'), 'Exported', { variant: 'export' });
     window.location.href = '/api/export?format=json';
   });
 
   $('#btnSettingsExportCsv').addEventListener('click', () => {
+    flashBtnFeedback($('#btnSettingsExportCsv'), 'Exported', { variant: 'export' });
     window.location.href = '/api/export?format=csv';
   });
 
@@ -4313,6 +4497,10 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
     } finally {
       isManualRefreshing = false;
       refreshBtn.classList.remove('spinning');
+      refreshBtn.classList.remove('refresh-done');
+      void refreshBtn.offsetWidth;
+      refreshBtn.classList.add('refresh-done');
+      setTimeout(() => refreshBtn.classList.remove('refresh-done'), 460);
       refreshBtn.disabled = false;
       resetPtrBar();
     }
