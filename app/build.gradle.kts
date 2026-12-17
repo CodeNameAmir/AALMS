@@ -86,7 +86,8 @@ android {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -101,6 +102,18 @@ android {
         compose = true
         buildConfig = true
     }
+    val enableAbiSplits = providers.gradleProperty("enableAbiSplits").orNull?.toBoolean() == true
+    if (enableAbiSplits) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a")
+                isUniversalApk = true
+            }
+        }
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true

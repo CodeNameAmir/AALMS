@@ -1,25 +1,28 @@
-# Log Manager (Logbook)
+# Logbook (AALMS)
 
 A full-featured **Android** log management application and embedded **Ktor Web Dashboard** designed to share the same backend and data model as the **Logbook Personal CMS** (`Supabase PostgreSQL` via `SECURITY DEFINER` RPCs) while also supporting fast, offline-first **Local SQLite** storage.
 
 ## 🚀 Features
 
 ### Native Android App
-- **Modern Material 3 UI**: Built completely with **Jetpack Compose** and edge-to-edge layouts.
-- **Dual Storage Engine**: Seamlessly switch between **Local SQLite (Room)** for offline use and **Supabase Cloud (PostgreSQL)** backed by the shared CMS RPC layer.
-- **Live Connectivity & Error Detection**: Verifies internet availability and active Supabase cloud sessions before switching or querying; surfaces clear offline/connection errors with **Retry** and **Switch to Local** actions.
-- **Bidirectional Sync**: Sync categories, tags, and logs between Local SQLite and Supabase Cloud.
-- **Tagging & Categorization**: Organize logs with custom-colored **Categories** and many-to-many **#Tags** (replacing legacy log levels), plus **Pinning** for important entries.
-- **Search & Filtering**: Search across messages, categories, and `#tags`, and filter by pinned state, file attachments, tag, category, or date range.
-- **Statistics Dashboard**: View total logs, tag distribution, category breakdown, and daily activity.
-- **Closed Public Registration**: Public sign-up is disabled (`admin`-managed local accounts for SQLite; Supabase CMS-managed accounts for cloud mode) with support for forced password updates on first sign-in.
+- **Modern Material 3 UI**: Built with **Jetpack Compose**, dark-mode adaptive splash & launcher icon, edge-to-edge layouts, and custom typography (**Space Grotesk**, **Geist**, **Space Mono**, and **Vazirmatn**).
+- **Theme & Accent Personalization**: Choose customizable accent themes while keeping the chrome quiet—accent hues highlight primary controls, the `General` category dot, links, and attachment badges.
+- **RTL-Safe Bilingual Experience**: English app chrome stays strictly LTR so tags, buttons, and filters never mirror awkwardly on Persian-locale devices, while log messages automatically detect text direction (`TextDirection.Content`) and the Sign-In screen supports `EN` / `FA`.
+- **Dual Storage Engine & Bidirectional Sync**: Switch seamlessly between **Local SQLite (Room)** for offline use and **Supabase Cloud (PostgreSQL)** backed by the shared CMS RPC layer, with live connectivity checks and clear **Retry** / **Switch to Local** recovery.
+- **Quick Log Composer & Empty State CTA**: Floating bottom-right `+ New Log` FAB plus a centered onboarding button when no logs exist yet, opening an in-page composer overlay for messages, categories, multi-select `#tags`, pinning, and file attachments.
+- **Tagging, Categories & Interactive Content**: Organize logs with custom-colored **Categories**, many-to-many **#Tags**, **Pinning**, clickable URLs, and attachment downloads.
+- **Search, Filtering & Skeleton Shimmers**: Real-time search across messages/categories/tags, horizontally scrollable filter chips (`Pinned`, `Has Attachment`, `All categories`, `All tags`) with non-overlapping scroll arrows, and shimmer skeleton placeholders during initial loads.
+- **Quick Settings Tile & Live Server Pill**: Start or stop the embedded Ktor web server directly from the header pill (`http://<ip>:<port>`) or Android's **Quick Settings Tile**, and manage tools, statistics, API tokens, and JSON/CSV import & export inside **Tools**.
+- **Closed Public Registration**: Public sign-up is disabled (`admin`-managed local accounts for SQLite; Supabase CMS-managed accounts for cloud mode) with forced password change support on first sign-in.
 
 ### Embedded Web Server (`Logbook` Dashboard)
-- **Built-in Ktor Server**: Start/stop an HTTP + SSE server directly from the app (`http://<device-ip>:8080`).
-- **Logbook Web UI**: Dark-themed workspace with a collapsible sidebar (**All Logs**, **Pinned**, **Statistics**, **Categories**, **Tags**), inline filter bar (`/` shortcut, category filter, date picker, pinned toggle), server-side pagination, and bulk pin/delete actions.
-- **Multilingual / RTL Support**: Automatic bidirectional text layout (`dir="auto"`) and Persian-friendly typography across table rows, mobile cards, and modals.
-- **Analytics & Themes**: Interactive **Chart.js** charts (by tag, category, and day) and switchable UI themes.
-- **Import / Export & Attachments**: Import and export logs in **JSON** and **CSV** formats, and manage local file attachments.
+- **Built-in Ktor Server**: Toggle an HTTP + SSE server from the Android app or Quick Settings Tile (`http://<device-ip>:<port>`) with live background sync across browser tabs (`visibilitychange` / `focus`) without disruptive loading flashes.
+- **Responsive Workspace & Skeleton Parity**: Desktop fixed-layout table (`table-layout: fixed`) that avoids clipping columns on narrower screens, automatic mobile card view (`<= 840px`), single-line `50.67px` shimmer skeletons matching real rows, and a centered `+ Add Log` prompt when empty.
+- **Compact Bulk Selection Bar**: Select multiple logs to reveal a streamlined action bar featuring a smart context-aware **Pin / Unpin** toggle, quick-pick **Category** & **Tag** popovers, **Copy JSON**, merged **Export (JSON / CSV)** menu, and **Delete**—each with distinct action-specific feedback animations.
+- **Action Menu & Detail View**: Every log row and card includes a toggleable `⋮` menu (`Edit`, `Pin / Unpin`, `Copy`, `Delete`) with crisp icons, plus a modal detail view with clickable attachment download links.
+- **Multilingual / RTL Text Support**: Automatic `dir="auto"` (`unicode-bidi: plaintext`) and Persian-friendly monospace/sans typography across table cells, mobile cards, and import previews.
+- **Tabbed Workspace Settings**: Unified settings modal matching **General** (account, theme swatches: Graphite, Midnight, Forest, Royal, Warm, Light, password update, storage switcher, page size), **Categories & Tags**, **Import & Export** (showing structured import stats, chips, and record previews), and **API & Webhooks** (token management & cURL examples).
+- **Analytics**: Interactive **Chart.js** dashboard for category distribution, top tags, and daily log activity.
 
 ## 🔐 Backend & Security Architecture (Supabase CMS RPCs)
 
@@ -31,11 +34,11 @@ Direct client-side `.from("...")` table access is intentionally **not used**. Al
 
 ## 🛠 Tech Stack
 
-- **Language**: Kotlin
-- **UI**: Jetpack Compose (Material Design 3) + Navigation Compose
+- **Language**: Kotlin (JDK 21 / Java 11 bytecode target, Android SDK 24–35)
+- **UI**: Jetpack Compose (Material Design 3) + Material Icons Extended + Navigation Compose
 - **Local Persistence**: Room (with KSP) & DataStore Preferences
 - **Cloud Backend**: Supabase Kotlin SDK (`supabase-kt` Postgrest) + Ktor CIO Client
-- **Embedded Web Server**: Ktor Server (`CIO`, `Sessions`, `SSE`, `ContentNegotiation`)
+- **Embedded Web Server**: Ktor Server (`CIO`, `Sessions`, `SSE`, `ContentNegotiation`) + Android `TileService`
 - **Web Frontend**: Vanilla HTML/CSS/JS + Chart.js
 - **Architecture**: MVVM (`ViewModel` + `StateFlow`) + Repository Pattern
 - **Serialization & Security**: `kotlinx.serialization`, Gson, BCrypt (`jbcrypt`), Secrets Gradle Plugin
@@ -51,12 +54,12 @@ Direct client-side `.from("...")` table access is intentionally **not used**. Al
 3. **Build & Run**:
    - Open the project in Android Studio and run the `app` configuration on an Android device or emulator, or run unit tests with `./gradlew :app:testDebugUnitTest`.
 4. **Access the Web Dashboard**:
-   - Sign in on the Android app and tap the **Play** button in the top bar to start the embedded server.
+   - Sign in on the Android app and tap the **Play** button in the top bar (or use the **Logbook Server** Quick Settings Tile) to start the embedded server.
    - Open the displayed URL (e.g., `http://192.168.1.10:8080`) in a browser on the same network.
 
 ## 📦 Automated Releases (CI/CD with GitHub Actions)
 
-This repository includes a GitHub Actions workflow (`.github/workflows/release.yml`) that runs unit tests, builds a signed Release APK, verifies its signature and SHA-256 checksum, and publishes a GitHub Release automatically whenever a version tag (`v*`, such as `v1.0.0`) is pushed.
+This repository includes a GitHub Actions workflow (`.github/workflows/release.yml`) that runs unit tests, builds R8-minified & signed Release APKs (`arm64-v8a` + `universal`) and an Android App Bundle (`.aab`), verifies signatures and SHA-256 checksums, and publishes a GitHub Release automatically whenever a version tag (`v*`, such as `v1.2.5`) is pushed.
 
 ### 1. Create a Permanent Release Keystore
 
@@ -97,43 +100,36 @@ In your GitHub repository, go to **Settings → Secrets and variables → Action
 | `SUPABASE_URL` | Supabase project URL (defaults to `.env.example` if omitted) | Optional |
 | `SUPABASE_KEY` | Supabase publishable/anon key | Optional |
 
-### 3. Publish the First Release
+### 3. Publish a Release
 
 Create and push a version tag:
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.2.5
+git push origin v1.2.5
 ```
 
-You can also trigger the workflow manually from **Actions → Android Release CI/CD → Run workflow** and enter a tag such as `v1.0.0`.
+You can also trigger the workflow manually from **Actions → Android Release CI/CD → Run workflow** and enter a tag such as `v1.2.5`.
 
 During the run:
-- `versionName` is automatically set from the tag (e.g., `v1.0.0` → `"1.0.0"`).
+- `versionName` is automatically set from the tag (e.g., `v1.2.5` → `"1.2.5"`).
 - `versionCode` is automatically incremented for each release (`1 + github.run_number`).
-- Unit tests (`:app:testDebugUnitTest`) must pass before the Release APK is built.
+- Unit tests (`:app:testDebugUnitTest`) must pass before the Release APKs and AAB are built with R8 minification and resource shrinking enabled.
 
-### 4. Download the Final APK
+### 4. Download & Verify
 
 Once the workflow succeeds:
 1. Open the repository on GitHub and click **Releases** in the right sidebar (or `/releases`).
-2. Select the release matching your tag (e.g., `v1.0.0`).
-3. Download **`AALMS-v1.0.0.apk`** and **`AALMS-v1.0.0.apk.sha256`**.
+2. Select the release matching your tag (e.g., `v1.2.5`).
+3. Download the asset suited for your device along with the unified checksum file:
+   - **`Logbook-v1.2.5-arm64-v8a.apk`** *(Recommended)* — Smaller download optimized for modern 64-bit Android phones.
+   - **`Logbook-v1.2.5-universal.apk`** — Universal APK supporting all ABIs (`arm64-v8a`, `armeabi-v7a`, `x86_64`).
+   - **`Logbook-v1.2.5.aab`** — Signed Android App Bundle for Google Play or `bundletool`.
+   - **`Logbook-v1.2.5-checksums.txt`** — Unified SHA-256 checksums for all release assets.
 4. Optionally verify integrity locally:
    ```bash
-   sha256sum -c AALMS-v1.0.0.apk.sha256
+   sha256sum -c --ignore-missing Logbook-v1.2.5-checksums.txt
    ```
-
-### 5. Publish Subsequent Versions
-
-To ship the next update, commit your changes and push a new SemVer tag:
-
-```bash
-git tag v1.1.0
-git push origin v1.1.0
-```
-
-GitHub Actions will automatically run tests, increment `versionCode`, set `versionName` to `"1.1.0"`, sign `AALMS-v1.1.0.apk` with the same release key, and create the `v1.1.0` GitHub Release with auto-generated release notes. Re-running the workflow on an existing tag updates that release and replaces its assets cleanly without creating duplicates.
 
 ## 📄 License
 
