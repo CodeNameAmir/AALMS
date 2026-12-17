@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.myapplication.R
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.supabase.SupabaseManager
+import com.example.myapplication.ui.components.PrivacyPolicyDialog
 import com.example.myapplication.ui.theme.EmeraldStatus
 import com.example.myapplication.ui.theme.EmeraldStatusContainer
 import com.example.myapplication.ui.theme.MyApplicationTheme
@@ -62,10 +63,10 @@ private data class LoginStrings(
     val haveAccount: String,
     val signupLink: String,
     val signinLink: String,
-    val cloudNote: String,
     val pgNotConfigured: String,
     val accountCreated: String,
     val footer: String,
+    val privacyPolicy: String,
     val langToggle: String,
     val light: String,
     val dark: String,
@@ -83,16 +84,16 @@ private val EnglishStrings = LoginStrings(
     password = "Password",
     signin = "Sign In",
     signingIn = "Signing in…",
-    signup = "Create Local Account",
+    signup = "Create Account",
     signingUp = "Creating account…",
-    needAccount = "Need a local account?",
-    haveAccount = "Already have a local account?",
+    needAccount = "Don't have an account?",
+    haveAccount = "Already have an account?",
     signupLink = "Sign Up",
     signinLink = "Sign In",
-    cloudNote = "Public registration is disabled for cloud database.",
     pgNotConfigured = "Supabase Postgres is not configured (set SUPABASE_KEY in Secrets).",
     accountCreated = "Account created! You can now sign in.",
     footer = "Per-user isolated storage with encrypted credentials and persistent sessions",
+    privacyPolicy = "Privacy Policy",
     langToggle = "فارسی",
     light = "Light",
     dark = "Dark",
@@ -110,16 +111,16 @@ private val PersianStrings = LoginStrings(
     password = "رمز عبور",
     signin = "ورود",
     signingIn = "در حال ورود…",
-    signup = "ساخت حساب لوکال",
+    signup = "ساخت حساب کاربری",
     signingUp = "در حال ساخت حساب…",
-    needAccount = "حساب لوکال ندارید؟",
+    needAccount = "حساب کاربری ندارید؟",
     haveAccount = "قبلاً حساب ساخته‌اید؟",
     signupLink = "ثبت‌نام",
     signinLink = "ورود",
-    cloudNote = "ثبت‌نام عمومی برای دیتابیس ابری غیرفعال است.",
     pgNotConfigured = "آدرس دیتابیس Supabase در تنظیمات Secrets ثبت نشده است.",
-    accountCreated = "حساب کاربری لوکال ساخته شد! اکنون می‌توانید وارد شوید.",
+    accountCreated = "حساب کاربری ساخته شد! اکنون می‌توانید وارد شوید.",
     footer = "ذخیره‌سازی ایزوله برای هر کاربر با رمزنگاری و نشست‌های ماندگار",
+    privacyPolicy = "حریم خصوصی",
     langToggle = "English",
     light = "روشن",
     dark = "تیره",
@@ -138,6 +139,7 @@ fun LoginScreen(
     var isSignUpMode by rememberSaveable { mutableStateOf(false) }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var isPersian by rememberSaveable { mutableStateOf(false) }
+    var showPrivacyDialog by rememberSaveable { mutableStateOf(false) }
 
     var isDarkTheme by rememberSaveable { mutableStateOf(true) }
 
@@ -151,26 +153,22 @@ fun LoginScreen(
         viewModel.refreshLocalUsersState()
     }
 
-    LaunchedEffect(currentDbMode) {
-        if (currentDbMode != DatabaseMode.LOCAL) {
-            isSignUpMode = false
-        }
-    }
-
     val strings = if (isPersian) PersianStrings else EnglishStrings
     val layoutDirection = if (isPersian) LayoutDirection.Rtl else LayoutDirection.Ltr
     val focusManager = LocalFocusManager.current
 
     val isLocal = currentDbMode == DatabaseMode.LOCAL
+    val canSignUp = isLocal || supabaseConfigured
+    val effectiveSignUpMode = isSignUpMode && canSignUp
     val isSubmitEnabled = username.trim().isNotEmpty() &&
-        (if (isSignUpMode) password.length >= 4 else password.isNotEmpty()) &&
+        (if (effectiveSignUpMode) password.length >= 4 else password.isNotEmpty()) &&
         !loading
 
     fun submitForm() {
         if (!isSubmitEnabled) return
         focusManager.clearFocus()
-        if (isLocal && isSignUpMode) {
-            viewModel.registerLocal(username, password) {
+        if (effectiveSignUpMode) {
+            viewModel.register(username, password) {
                 isSignUpMode = false
                 password = ""
             }
@@ -357,7 +355,6 @@ fun LoginScreen(
                                             selected = isSupabaseSelected,
                                             fontFamily = bodyFont,
                                             onClick = {
-                                                isSignUpMode = false
                                                 viewModel.clearMessages()
                                                 viewModel.setDatabaseMode(DatabaseMode.SUPABASE)
                                             },
@@ -542,7 +539,7 @@ fun LoginScreen(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = if (isLocal && isSignUpMode) strings.signingUp else strings.signingIn,
+                                            text = if (effectiveSignUpMode) strings.signingUp else strings.signingIn,
                                             fontFamily = bodyFont,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 14.sp
@@ -555,7 +552,7 @@ fun LoginScreen(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = if (isLocal && isSignUpMode) strings.signup else strings.signin,
+                                            text = if (effectiveSignUpMode) strings.signup else strings.signin,
                                             fontFamily = bodyFont,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 14.sp
@@ -565,15 +562,14 @@ fun LoginScreen(
 
                                 Spacer(modifier = Modifier.height(14.dp))
 
-                                // Local Sign-Up Toggle vs Cloud Registration Disabled Notice
-                                if (isLocal) {
+                                if (canSignUp) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.Center,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = if (isSignUpMode) strings.haveAccount else strings.needAccount,
+                                            text = if (effectiveSignUpMode) strings.haveAccount else strings.needAccount,
                                             fontFamily = bodyFont,
                                             fontSize = 13.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -585,11 +581,11 @@ fun LoginScreen(
                                             },
                                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                                             modifier = Modifier
-                                                .defaultMinSize(minHeight = 40.dp)
+                                                .defaultMinSize(minHeight = 48.dp)
                                                 .testTag("auth_switch_mode_button")
                                         ) {
                                             Text(
-                                                text = if (isSignUpMode) strings.signinLink else strings.signupLink,
+                                                text = if (effectiveSignUpMode) strings.signinLink else strings.signupLink,
                                                 fontFamily = bodyFont,
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.SemiBold,
@@ -599,7 +595,7 @@ fun LoginScreen(
                                     }
                                 } else {
                                     Text(
-                                        text = if (supabaseConfigured) strings.cloudNote else strings.pgNotConfigured,
+                                        text = strings.pgNotConfigured,
                                         fontFamily = bodyFont,
                                         fontSize = 12.sp,
                                         lineHeight = 18.sp,
@@ -608,7 +604,7 @@ fun LoginScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(top = 2.dp)
-                                            .testTag("registration_closed_notice")
+                                            .testTag("pg_not_configured_notice")
                                     )
                                 }
                             }
@@ -616,31 +612,57 @@ fun LoginScreen(
                     }
 
                     // Footer
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 520.dp)
                             .padding(top = 8.dp, bottom = 4.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.VerifiedUser,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = strings.footer,
-                            fontFamily = bodyFont,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                            textAlign = TextAlign.Center
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VerifiedUser,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.footer,
+                                fontFamily = bodyFont,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        TextButton(
+                            onClick = { showPrivacyDialog = true },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("login_privacy_policy_button")
+                        ) {
+                            Text(
+                                text = strings.privacyPolicy,
+                                fontFamily = bodyFont,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
+            }
+
+            if (showPrivacyDialog) {
+                PrivacyPolicyDialog(
+                    isPersian = isPersian,
+                    onDismiss = { showPrivacyDialog = false }
+                )
             }
         }
     }

@@ -289,12 +289,97 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      flex-wrap: wrap;
+      gap: 6px 10px;
       font-size: 0.76rem;
       color: var(--text-dim);
       text-align: center;
       padding-top: 12px;
     }
+    .footer-link {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      font-size: 0.76rem;
+      font-family: inherit;
+      font-weight: 500;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      cursor: pointer;
+      padding: 4px 6px;
+    }
+    .footer-link:hover { color: var(--text); }
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.62);
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .policy-modal {
+      width: 100%;
+      max-width: 500px;
+      max-height: 85vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .policy-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .policy-head h2 { font-size: 1rem; font-weight: 700; }
+    .policy-close {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      font-size: 1.25rem;
+      line-height: 1;
+      cursor: pointer;
+      padding: 4px 8px;
+    }
+    .policy-close:hover { color: var(--text); }
+    .policy-body {
+      padding: 16px 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 0.82rem;
+      line-height: 1.6;
+      color: var(--text-muted);
+    }
+    .policy-body h3 {
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 3px;
+    }
+    .policy-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 20px;
+      border-top: 1px solid var(--border);
+    }
+    .policy-foot a {
+      font-size: 0.8rem;
+      color: var(--primary);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .policy-foot a:hover { text-decoration: underline; }
   </style>
 </head>
 <body>
@@ -398,17 +483,33 @@
       </form>
 
       <div id="localAuthSwitch" style="display:none;margin-top:14px;text-align:center;font-size:0.82rem;color:var(--text-muted)">
-        <span id="switchPrompt">Need a local account?</span>
+        <span id="switchPrompt">Don't have an account?</span>
         <button type="button" id="switchModeBtn" onclick="toggleAuthMode()" style="background:none;border:none;color:var(--primary);font-weight:600;cursor:pointer;font-family:inherit;margin-inline-start:4px">Sign Up</button>
       </div>
-      <p class="note" id="cloudNote" data-i18n="note">Public registration is disabled for cloud database.</p>
+      <p class="note" id="cloudNote" style="display:none"></p>
     </div>
   </main>
 
   <footer class="footer">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
     <span data-i18n="footer">Per-user isolated Postgres storage with encrypted credentials and persistent sessions</span>
+    <span aria-hidden="true">·</span>
+    <button type="button" class="footer-link" id="privacyBtn" onclick="openPrivacyModal()" data-i18n="privacyLink">Privacy Policy</button>
   </footer>
+
+  <div class="modal-backdrop" id="privacyModal" onclick="if (event.target === this) closePrivacyModal()">
+    <div class="policy-modal" role="dialog" aria-modal="true" aria-labelledby="policyTitle">
+      <div class="policy-head">
+        <h2 id="policyTitle" data-i18n="privacyTitle">Privacy Policy</h2>
+        <button type="button" class="policy-close" onclick="closePrivacyModal()" aria-label="Close">&times;</button>
+      </div>
+      <div class="policy-body" id="policyBody"></div>
+      <div class="policy-foot">
+        <a href="https://github.com/CodeNameAmir/AALMS/blob/main/PRIVACY_POLICY.md" target="_blank" rel="noopener noreferrer" data-i18n="privacyOnline">View Online</a>
+        <button type="button" class="pill-btn" onclick="closePrivacyModal()" data-i18n="close">Close</button>
+      </div>
+    </div>
+  </div>
 
   <script>
     const i18n = {
@@ -420,16 +521,20 @@
         password: 'Password',
         signin: 'Sign In',
         signingIn: 'Signing in…',
-        signup: 'Create Local Account',
+        signup: 'Create Account',
         signingUp: 'Creating account…',
         accountCreated: 'Account created! You can now sign in.',
-        note: 'Public registration is disabled for cloud database.',
+        note: 'Public registration is open for both Local SQLite and Supabase Cloud.',
         pgNotConfigured: 'Supabase Postgres is not configured (set SUPABASE_KEY in Secrets).',
-        needAccount: 'Need a local account?',
-        haveAccount: 'Already have a local account?',
+        needAccount: "Don't have an account?",
+        haveAccount: 'Already have an account?',
         signupLink: 'Sign Up',
         signinLink: 'Sign In',
         footer: 'Per-user isolated Postgres storage with encrypted credentials and persistent sessions',
+        privacyLink: 'Privacy Policy',
+        privacyTitle: 'Privacy Policy',
+        privacyOnline: 'View Online',
+        close: 'Close',
         langToggle: 'فارسی',
         light: 'Light',
         dark: 'Dark',
@@ -444,16 +549,20 @@
         password: 'رمز عبور',
         signin: 'ورود',
         signingIn: 'در حال ورود…',
-        signup: 'ساخت حساب لوکال',
+        signup: 'ساخت حساب کاربری',
         signingUp: 'در حال ساخت حساب…',
         accountCreated: 'حساب ساخته شد! اکنون می‌توانید وارد شوید.',
-        note: 'ثبت‌نام عمومی برای دیتابیس ابری غیرفعال است.',
+        note: 'ثبت‌نام عمومی برای هر دو حالت لوکال و ابری Supabase فعال است.',
         pgNotConfigured: 'اتصال Supabase تنظیم نشده است (مقدار SUPABASE_KEY را بررسی کنید).',
-        needAccount: 'حساب لوکال ندارید؟',
+        needAccount: 'حساب کاربری ندارید؟',
         haveAccount: 'قبلاً حساب ساخته‌اید؟',
         signupLink: 'ثبت‌نام',
         signinLink: 'ورود',
         footer: 'ذخیره‌سازی ایزوله برای هر کاربر با رمزنگاری و نشست‌های ماندگار',
+        privacyLink: 'حریم خصوصی',
+        privacyTitle: 'سیاست حریم خصوصی',
+        privacyOnline: 'مشاهده آنلاین',
+        close: 'بستن',
         langToggle: 'English',
         light: 'روشن',
         dark: 'تیره',
@@ -462,24 +571,46 @@
       }
     };
 
+    const policySections = {
+      en: [
+        { h: '1. Data We Handle', b: 'Logbook stores only the data you create: your username, salted BCrypt password hash, log messages, categories, tags, optional local file attachments, API tokens, and app preferences. It does not access contacts, location, SMS, call logs, camera, or advertising IDs.' },
+        { h: '2. Local vs. Cloud Storage', b: 'In Local SQLite mode, all logs and files remain strictly on your device. In Supabase Postgres mode, your workspace data and session tokens are transmitted over HTTPS to Supabase so your logs stay synced.' },
+        { h: '3. Embedded Local Web Dashboard', b: 'When you manually start Logbook Server, the app hosts an HTTP/SSE dashboard on your local Wi-Fi network protected by your account credentials or API tokens.' },
+        { h: '4. No Ads or Tracking', b: 'Logbook contains zero advertising SDKs, zero third-party behavioral analytics, and never sells or shares your data.' },
+        { h: '5. Deletion & Contact', b: 'You can export or delete logs, attachments, and tokens in the app at any time. For cloud account deletion requests, email codenameamir.ai@gmail.com.' }
+      ],
+      fa: [
+        { h: '۱. داده‌هایی که ذخیره می‌شود', b: 'برنامه تنها اطلاعاتی را که خودتان ثبت می‌کنید نگهداری می‌کند: نام کاربری، هش رمزنگاری‌شده BCrypt، متن لاگ‌ها، دسته‌بندی‌ها، برچسب‌ها، فایل‌های پیوست اختیاری، توکن‌های API و تنظیمات ظاهری. برنامه به مخاطبین، موقعیت مکانی، پیامک، دوربین یا شناسه تبلیغاتی دسترسی ندارد.' },
+        { h: '۲. ذخیره‌سازی لوکال در برابر ابری', b: 'در حالت Local SQLite تمام اطلاعات و پیوست‌ها فقط روی دستگاه شما می‌ماند. در حالت Supabase Postgres داده‌های فضای کاری و توکن نشست از طریق HTTPS برای همگام‌سازی به Supabase ارسال می‌شود.' },
+        { h: '۳. داشبورد وب محلی', b: 'با روشن کردن سرور داخلی، داشبورد وب روی شبکه وای‌فای محلی شما با احراز هویت نام کاربری/رمز عبور یا توکن API در دسترس است و با خاموش کردن سرور متوقف می‌شود.' },
+        { h: '۴. بدون تبلیغات و ردیابی', b: 'برنامه فاقد هرگونه SDK تبلیغاتی یا ردیابی رفتاری است و داده‌های شما هرگز فروخته یا به اشخاص ثالث منتقل نمی‌شود.' },
+        { h: '۵. حذف داده‌ها و تماس', b: 'در هر زمان می‌توانید خروجی JSON/CSV بگیرید یا لاگ‌ها، پیوست‌ها و توکن‌ها را حذف کنید. برای درخواست حذف حساب ابری به codenameamir.ai@gmail.com ایمیل بزنید.' }
+      ]
+    };
+
     let lang = localStorage.getItem('lb_lang') || 'en';
     let theme = localStorage.getItem('lb_theme') || localStorage.getItem('theme') || 'dark';
     let dbType = localStorage.getItem('lb_db_type') || 'postgres';
     let authMode = 'signin';
     let pgConnected = false;
 
+    function canRegisterInCurrentMode() {
+      return dbType === 'local' || pgConnected;
+    }
+
     function updateAuthUI() {
       const t = i18n[lang] || i18n.en;
       const isLocal = dbType === 'local';
-      if (!isLocal) authMode = 'signin';
+      const canSignUp = canRegisterInCurrentMode();
+      if (!canSignUp) authMode = 'signin';
 
-      document.getElementById('localAuthSwitch').style.display = isLocal ? 'block' : 'none';
+      document.getElementById('localAuthSwitch').style.display = canSignUp ? 'block' : 'none';
       const noteEl = document.getElementById('cloudNote');
-      if (isLocal) {
-        noteEl.style.display = 'none';
-      } else {
+      if (!isLocal && !pgConnected) {
         noteEl.style.display = 'block';
-        noteEl.textContent = pgConnected ? t.note : t.pgNotConfigured;
+        noteEl.textContent = t.pgNotConfigured;
+      } else {
+        noteEl.style.display = 'none';
       }
 
       document.getElementById('submitLabel').textContent = authMode === 'signup' ? t.signup : t.signin;
@@ -488,12 +619,41 @@
     }
 
     function toggleAuthMode() {
-      if (dbType !== 'local') return;
+      if (!canRegisterInCurrentMode()) return;
       authMode = authMode === 'signin' ? 'signup' : 'signin';
       document.getElementById('errBox').classList.remove('show');
       document.getElementById('okBox').classList.remove('show');
       updateAuthUI();
     }
+
+    function renderPrivacyPolicy() {
+      const body = document.getElementById('policyBody');
+      const items = policySections[lang] || policySections.en;
+      body.textContent = '';
+      for (const s of items) {
+        const block = document.createElement('div');
+        const h = document.createElement('h3');
+        h.textContent = s.h;
+        const p = document.createElement('p');
+        p.textContent = s.b;
+        block.appendChild(h);
+        block.appendChild(p);
+        body.appendChild(block);
+      }
+    }
+
+    function openPrivacyModal() {
+      renderPrivacyPolicy();
+      document.getElementById('privacyModal').classList.add('open');
+    }
+
+    function closePrivacyModal() {
+      document.getElementById('privacyModal').classList.remove('open');
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closePrivacyModal();
+    });
 
     function setDbType(type) {
       dbType = type;

@@ -90,14 +90,14 @@ class AuthViewModel(
         }
     }
 
-    fun registerLocal(username: String, passwordPlain: String, onRegistered: () -> Unit) {
+    fun register(username: String, passwordPlain: String, onRegistered: () -> Unit) {
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
             _successMessage.value = null
             try {
-                if (databaseMode.value != DatabaseMode.LOCAL) {
-                    _error.value = "Public registration is disabled for cloud database."
+                if (databaseMode.value == DatabaseMode.SUPABASE && !userManager.isInternetAvailable()) {
+                    _error.value = "No internet connection. Cannot reach Supabase server."
                     return@launch
                 }
                 val (success, msg) = userManager.register(username.trim(), passwordPlain)
@@ -106,7 +106,7 @@ class AuthViewModel(
                     _successMessage.value = "Account created! You can now sign in."
                     onRegistered()
                 } else {
-                    _error.value = msg ?: "Failed to create local account"
+                    _error.value = msg ?: "Failed to create account"
                 }
             } catch (e: Exception) {
                 _error.value = "Error: ${e.localizedMessage ?: "Unknown error"}"
@@ -115,6 +115,9 @@ class AuthViewModel(
             }
         }
     }
+
+    fun registerLocal(username: String, passwordPlain: String, onRegistered: () -> Unit) =
+        register(username, passwordPlain, onRegistered)
 
     fun bootstrapLocalAdmin(username: String, passwordPlain: String, onSuccess: () -> Unit) {
         viewModelScope.launch {

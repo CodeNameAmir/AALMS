@@ -44,6 +44,11 @@ sealed class SupabaseLoginResult {
     data class Failure(val message: String) : SupabaseLoginResult()
 }
 
+sealed class SupabaseRegisterResult {
+    data class Success(val user: User? = null, val sessionToken: String? = null) : SupabaseRegisterResult()
+    data class Failure(val message: String, val isConflict: Boolean = false) : SupabaseRegisterResult()
+}
+
 sealed class SupabaseConnectionStatus {
     data object Idle : SupabaseConnectionStatus()
     data object Checking : SupabaseConnectionStatus()
@@ -70,6 +75,13 @@ data class LbUserDto(
 data class LbLoginResponse(
     @SerialName("token") val token: String,
     @SerialName("user") val user: LbUserDto
+)
+
+@Serializable
+data class LbRegisterResponse(
+    @SerialName("ok") val ok: Boolean? = null,
+    @SerialName("token") val token: String? = null,
+    @SerialName("user") val user: LbUserDto? = null
 )
 
 @Serializable
@@ -367,6 +379,8 @@ class SupabaseLogService {
         return when {
             raw.contains("Invalid username or password", ignoreCase = true) ->
                 "Invalid username or password."
+            raw.contains("already exists", ignoreCase = true) || raw.contains("23505") ->
+                "Username already exists. Please choose another username."
             raw.contains("RATE_LIMITED", ignoreCase = true) ->
                 "Too many requests. Please try again later."
             raw.contains("PASSWORD_CHANGE_REQUIRED", ignoreCase = true) ->
@@ -472,6 +486,52 @@ class SupabaseLogService {
         } catch (e: Exception) {
             Log.e(tag, "lb_login failed", e)
             SupabaseLoginResult.Failure(formatSupabaseError(e, "lb_login"))
+        }
+    }
+
+    suspend fun register(username: String, passwordPlain: String): SupabaseRegisterResult {
+        val client = SupabaseManager.getClient()
+            ?: return SupabaseRegisterResult.Failure("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+        if (networkAvailabilityProvider?.invoke() == false) {
+            return SupabaseRegisterResult.Failure("No internet connection. Cannot reach Supabase server.")
+        }
+        val cleanUsername = username.trim()
+        if (cleanUsername.length < 2 || cleanUsername.length > 64) {
+            return SupabaseRegisterResult.Failure("Username must be between 2 and 64 characters.")
+        }
+        if (passwordPlain.length < 4 || passwordPlain.length > 128) {
+            return SupabaseRegisterResult.Failure("Password must be between 4 and 128 characters.")
+        }
+        return try {
+            val response = client.postgrest.rpc(
+                function = "lb_register",
+                parameters = buildJsonObject {
+                    put("p_username", cleanUsername)
+                    put("p_password", passwordPlain)
+                }
+            ).decodeAs<LbRegisterResponse>()
+
+            val user = response.user?.let {
+                User(
+                    id = it.id,
+                    username = it.username,
+                    passwordHash = "",
+                    createdAt = System.currentTimeMillis(),
+                    mustChangePassword = it.mustChangePassword
+                )
+            }
+            SupabaseRegisterResult.Success(
+                user = user,
+                sessionToken = response.token?.takeIf { it.isNotBlank() }
+            )
+        } catch (e: Exception) {
+            Log.e(tag, "lb_register failed", e)
+            val raw = (e.localizedMessage ?: e.message ?: "").trim()
+            val isConflict = raw.contains("already exists", ignoreCase = true) || raw.contains("23505")
+            SupabaseRegisterResult.Failure(
+                message = formatSupabaseError(e, "lb_register"),
+                isConflict = isConflict
+            )
         }
     }
 

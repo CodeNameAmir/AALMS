@@ -364,9 +364,6 @@ class UserManager(
 
     suspend fun register(username: String, passwordPlain: String): Pair<Boolean, String?> {
         return try {
-            if (databaseMode.first() != DatabaseMode.LOCAL) {
-                return Pair(false, "Public registration is disabled for cloud database.")
-            }
             val cleanUsername = username.trim()
             if (cleanUsername.length < 2 || cleanUsername.length > 64) {
                 return Pair(false, "Username must be between 2 and 64 characters.")
@@ -374,6 +371,20 @@ class UserManager(
             if (passwordPlain.length < 4 || passwordPlain.length > 128) {
                 return Pair(false, "Password must be between 4 and 128 characters.")
             }
+
+            if (databaseMode.first() == DatabaseMode.SUPABASE) {
+                if (!SupabaseManager.isConfigured()) {
+                    return Pair(false, "Supabase is not configured. Set SUPABASE_KEY in Secrets panel or switch to Local SQLite.")
+                }
+                if (!isInternetAvailable()) {
+                    return Pair(false, "No internet connection. Cannot reach Supabase server.")
+                }
+                return when (val result = supabaseLogService.register(cleanUsername, passwordPlain)) {
+                    is com.example.myapplication.data.supabase.SupabaseRegisterResult.Success -> Pair(true, null)
+                    is com.example.myapplication.data.supabase.SupabaseRegisterResult.Failure -> Pair(false, result.message)
+                }
+            }
+
             val existing = logDao.getUserByUsername(cleanUsername)
                 ?: if (cleanUsername != cleanUsername.lowercase()) {
                     logDao.getUserByUsername(cleanUsername.lowercase())
@@ -392,8 +403,8 @@ class UserManager(
             seedLocalDefaultsIfEmpty(newUser.id)
             Pair(true, null)
         } catch (e: Exception) {
-            android.util.Log.e("UserManager", "Local registration failed", e)
-            Pair(false, e.localizedMessage ?: "Failed to create local account")
+            android.util.Log.e("UserManager", "Registration failed", e)
+            Pair(false, e.localizedMessage ?: "Failed to create account")
         }
     }
 

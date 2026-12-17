@@ -46,6 +46,7 @@ import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.model.Tag
 import com.example.myapplication.service.LogServerService
 import com.example.myapplication.service.LogServerTileService
+import com.example.myapplication.ui.components.PrivacyPolicyDialog
 import com.example.myapplication.ui.theme.GeistFontFamily
 import com.example.myapplication.ui.theme.ObsidianAccent
 import com.example.myapplication.ui.theme.SpaceGroteskFontFamily
@@ -84,6 +85,7 @@ fun ServerToolsScreen(
     var showDeleteTagDialog by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var showAdminUsersDialog by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(toastState?.id) {
         if (toastState != null) {
@@ -239,6 +241,10 @@ fun ServerToolsScreen(
                 }
             }
         )
+    }
+
+    if (showPrivacyDialog) {
+        PrivacyPolicyDialog(onDismiss = { showPrivacyDialog = false })
     }
 
     Box(
@@ -869,6 +875,50 @@ fun ServerToolsScreen(
                                         )
                                         Text(
                                             text = "Change Password",
+                                            fontFamily = GeistFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.outline,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+
+                            Surface(
+                                onClick = { showPrivacyDialog = true },
+                                color = Color.Transparent,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("menu_privacy_policy")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Policy,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "Privacy Policy",
                                             fontFamily = GeistFontFamily,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 14.sp,

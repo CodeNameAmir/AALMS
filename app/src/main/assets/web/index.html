@@ -543,13 +543,32 @@ tr.new-row{animation:flash .8s ease}
 .cat-dot{width:7px; height:7px; border-radius:50%; flex-shrink:0}
 
 .msg-cell{
-  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  overflow:hidden;
   cursor:pointer; color:var(--text); font-size:13.5px;
+}
+.msg-cell:hover .msg-text{color:#fff}
+.msg-cell-inner{
+  display:flex; align-items:center; gap:8px; min-width:0; max-width:100%;
+}
+.msg-text{
+  flex:0 1 auto; min-width:0;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   unicode-bidi: plaintext;
 }
-.msg-cell:hover{color:#fff}
-.msg-attach-icon{
-  display:inline-flex; align-items:center; color:var(--link); margin-left:6px; font-size:11.5px;
+.msg-attach-badge{
+  display:inline-flex; align-items:center; flex:0 0 auto; max-width:170px;
+  padding:1px 7px; border-radius:5px;
+  font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size:11.5px; line-height:1.35; font-weight:500;
+  color:var(--link); background:rgba(59,130,246,.1); border:1px solid rgba(59,130,246,.24);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  transition:background .15s, border-color .15s, color .15s;
+}
+a.msg-attach-badge:hover{
+  background:rgba(59,130,246,.18); border-color:rgba(59,130,246,.42); color:var(--link-hover);
+}
+:root[data-theme="light"] .msg-attach-badge{
+  background:rgba(37,99,235,.08); border-color:rgba(37,99,235,.22);
 }
 
 .tag-list{display:flex; flex-wrap:wrap; gap:6px; align-items:center}
@@ -821,6 +840,8 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
   font-size:13.5px; line-height:1.5; margin-bottom:8px; cursor:pointer;
   word-break:break-word; unicode-bidi: plaintext;
 }
+.log-card-attach{margin-bottom:8px; display:flex; align-items:center}
+.log-card-attach .msg-attach-badge{max-width:100%}
 .log-card-footer{
   display:flex; align-items:center; justify-content:space-between;
   padding-top:8px; border-top:1px solid var(--border); font-size:11.5px; color:var(--muted);
@@ -1687,7 +1708,8 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
                 <option value="100">100</option>
               </select>
             </div>
-            <div style="display:flex; gap:8px; justify-content:flex-end">
+            <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap">
+              <button type="button" class="btn" id="btnSettingsPrivacyPolicy">Privacy Policy</button>
               <button type="button" class="btn hidden" id="btnSettingsAdminUsers">Manage Users</button>
             </div>
           </div>
@@ -1970,6 +1992,42 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
     <div class="modal-foot">
       <button type="button" class="btn" id="confirmCancelBtn">Cancel</button>
       <button type="button" class="btn btn-danger" id="confirmOkBtn">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- IN-APP PRIVACY POLICY MODAL -->
+<div class="modal-backdrop" id="privacyModal" style="z-index:75">
+  <div class="modal" style="max-width:540px">
+    <div class="modal-head">
+      <h3>Privacy Policy</h3>
+      <button type="button" class="icon-btn" data-close aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body" style="max-height:65vh; overflow-y:auto; display:flex; flex-direction:column; gap:12px; font-size:13px; line-height:1.6; color:var(--text-soft)">
+      <div>
+        <div style="font-weight:600; color:var(--text); margin-bottom:2px">1. Data We Handle</div>
+        <div>Logbook stores only the data you create: your username, salted BCrypt password hash, log messages, categories, tags, optional local file attachments, API tokens, and app preferences. It does not access contacts, location, SMS, call logs, camera, or advertising IDs.</div>
+      </div>
+      <div>
+        <div style="font-weight:600; color:var(--text); margin-bottom:2px">2. Local vs. Cloud Storage</div>
+        <div>In Local SQLite mode, all logs and files remain strictly on your device. In Supabase Postgres mode, your workspace data and session tokens are transmitted over HTTPS to Supabase so your logs stay synced.</div>
+      </div>
+      <div>
+        <div style="font-weight:600; color:var(--text); margin-bottom:2px">3. Embedded Local Web Dashboard</div>
+        <div>When you manually start Logbook Server, the app hosts an HTTP/SSE dashboard on your local Wi-Fi network protected by your account credentials or API tokens.</div>
+      </div>
+      <div>
+        <div style="font-weight:600; color:var(--text); margin-bottom:2px">4. No Ads or Tracking</div>
+        <div>Logbook contains zero advertising SDKs, zero third-party behavioral analytics, and never sells or shares your data.</div>
+      </div>
+      <div>
+        <div style="font-weight:600; color:var(--text); margin-bottom:2px">5. Deletion &amp; Contact</div>
+        <div>You can export or delete logs, attachments, and tokens at any time. For cloud account deletion requests, email <a href="mailto:codenameamir.ai@gmail.com" style="color:var(--primary)">codenameamir.ai@gmail.com</a>.</div>
+      </div>
+    </div>
+    <div class="modal-foot" style="justify-content:space-between">
+      <a href="https://github.com/CodeNameAmir/AALMS/blob/main/PRIVACY_POLICY.md" target="_blank" rel="noopener noreferrer" style="font-size:12.5px; color:var(--primary); font-weight:600; text-decoration:none">View Online</a>
+      <button type="button" class="btn" data-close>Close</button>
     </div>
   </div>
 </div>
@@ -3292,6 +3350,29 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
     return svg;
   }
 
+  function createAttachmentBadge(l) {
+    const name = l.attachment_name || '';
+    const sz = fmtSize(l.attachment_size);
+    const label = sz ? `${name} (${sz})` : name;
+    if (l.attachment_path) {
+      const link = el('a', {
+        class: 'msg-attach-badge',
+        href: '/uploads/' + encodeURIComponent(l.attachment_path),
+        target: '_blank',
+        rel: 'noopener',
+        dir: 'auto',
+        title: label
+      }, [name]);
+      link.addEventListener('click', (e) => e.stopPropagation());
+      return link;
+    }
+    return el('span', {
+      class: 'msg-attach-badge',
+      dir: 'auto',
+      title: label
+    }, [name]);
+  }
+
   function renderLogRow(l) {
     const tr = el('tr', { 'data-id': String(l.id) });
     if (l.pinned) tr.classList.add('pinned');
@@ -3346,11 +3427,13 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
     tr.appendChild(tdCat);
 
     // 4. Message (dir="auto" for Persian + English)
-    const tdMsg = el('td', { class: 'msg-cell', dir: 'auto', title: l.message });
-    tdMsg.appendChild(document.createTextNode(l.message));
+    const tdMsg = el('td', { class: 'msg-cell', title: l.message });
+    const msgInner = el('div', { class: 'msg-cell-inner' });
+    msgInner.appendChild(el('span', { class: 'msg-text', dir: 'auto' }, [l.message]));
     if (l.attachment_name) {
-      tdMsg.appendChild(el('span', { class: 'msg-attach-icon' }, [' 📎']));
+      msgInner.appendChild(createAttachmentBadge(l));
     }
+    tdMsg.appendChild(msgInner);
     tdMsg.addEventListener('click', () => openDetailModal(l));
     tr.appendChild(tdMsg);
 
@@ -3429,6 +3512,9 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
     const msg = el('div', { class: 'log-card-message', dir: 'auto', title: 'Tap to view details' }, [l.message]);
     msg.addEventListener('click', () => openDetailModal(l));
     card.appendChild(msg);
+    if (l.attachment_name) {
+      card.appendChild(el('div', { class: 'log-card-attach' }, [createAttachmentBadge(l)]));
+    }
 
     const footer = el('div', { class: 'log-card-footer' });
     const tagList = el('div', { class: 'tag-list' });
@@ -3511,7 +3597,7 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
     if (!isCloud && log && log.attachment_name) {
       const sz = fmtSize(log.attachment_size);
       cur.appendChild(el('div', {}, [
-        '📎 ' + log.attachment_name + (sz ? ' (' + sz + ')' : '') + ' ',
+        log.attachment_name + (sz ? ' (' + sz + ')' : '') + ' ',
         el('a', { href: '/uploads/' + encodeURIComponent(log.attachment_path), target: '_blank' }, ['Download']),
         ' ',
         (() => {
@@ -4663,6 +4749,10 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
     closeModal('settingsModal');
     openModal('adminUsersModal');
     loadAdminUsers();
+  });
+
+  $('#btnSettingsPrivacyPolicy').addEventListener('click', () => {
+    openModal('privacyModal');
   });
 
   // =========== API Tokens & Webhook ===========

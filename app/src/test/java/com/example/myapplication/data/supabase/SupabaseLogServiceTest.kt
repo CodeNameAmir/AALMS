@@ -144,4 +144,21 @@ class SupabaseLogServiceTest {
 
         assertTrue(formatted.contains("Cannot reach Supabase server", ignoreCase = true))
     }
+
+    @Test
+    fun `formatSupabaseError translates duplicate username errors cleanly`() {
+        val service = SupabaseLogService()
+        val raw = """
+            Username already exists
+            Code: 23505
+            URL: https://example.supabase.co/rest/v1/rpc/lb_register
+            Headers: {Authorization=[Bearer secret]}
+        """.trimIndent()
+
+        val formatted = service.formatSupabaseError(RuntimeException(raw), "lb_register")
+
+        assertTrue(formatted.contains("already exists", ignoreCase = true))
+        assertFalse(formatted.contains("Headers:"))
+        assertFalse(formatted.contains("https://example.supabase.co"))
+    }
 }

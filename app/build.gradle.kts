@@ -11,7 +11,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.myapplication"
+        applicationId = "com.cna.logbook"
         minSdk = 24
         targetSdk = 35
         val ciVersionCode = (providers.gradleProperty("versionCode").orNull
@@ -108,7 +108,7 @@ android {
             abi {
                 isEnable = true
                 reset()
-                include("arm64-v8a")
+                include("arm64-v8a", "armeabi-v7a")
                 isUniversalApk = true
             }
         }

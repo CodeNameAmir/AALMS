@@ -13,7 +13,7 @@ A full-featured **Android** log management application and embedded **Ktor Web D
 - **Tagging, Categories & Interactive Content**: Organize logs with custom-colored **Categories**, many-to-many **#Tags**, **Pinning**, clickable URLs, and attachment downloads.
 - **Search, Filtering & Skeleton Shimmers**: Real-time search across messages/categories/tags, horizontally scrollable filter chips (`Pinned`, `Has Attachment`, `All categories`, `All tags`) with non-overlapping scroll arrows, and shimmer skeleton placeholders during initial loads.
 - **Quick Settings Tile & Live Server Pill**: Start or stop the embedded Ktor web server directly from the header pill (`http://<ip>:<port>`) or Android's **Quick Settings Tile**, and manage tools, statistics, API tokens, and JSON/CSV import & export inside **Tools**.
-- **Closed Public Registration**: Public sign-up is disabled (`admin`-managed local accounts for SQLite; Supabase CMS-managed accounts for cloud mode) with forced password change support on first sign-in.
+- **Open Local & Cloud Registration**: Self-service Sign Up works in both Local SQLite and Supabase Cloud modes (via the `lb_register` RPC), with forced password change support when needed.
 
 ### Embedded Web Server (`Logbook` Dashboard)
 - **Built-in Ktor Server**: Toggle an HTTP + SSE server from the Android app or Quick Settings Tile (`http://<device-ip>:<port>`) with live background sync across browser tabs (`visibilitychange` / `focus`) without disruptive loading flashes.
@@ -27,7 +27,7 @@ A full-featured **Android** log management application and embedded **Ktor Web D
 ## 🔐 Backend & Security Architecture (Supabase CMS RPCs)
 
 Direct client-side `.from("...")` table access is intentionally **not used**. All cloud authentication and CRUD operations communicate through the production CMS `SECURITY DEFINER` PostgreSQL RPC functions using session tokens stored locally in **DataStore**:
-- **Auth & Sessions**: `lb_login`, `lb_me`, `lb_logout`, `lb_change_password`
+- **Auth & Sessions**: `lb_register`, `lb_login`, `lb_me`, `lb_logout`, `lb_change_password` *(run `supabase/enable_public_registration.sql` in Supabase SQL Editor to enable `lb_register` if upgrading an existing database)*
 - **Workspace & Data**: `lb_get_workspace`, `lb_create_log`, `lb_update_log`, `lb_delete_log`, `lb_toggle_pin`
 - **Categories & Tags**: `lb_create_category`, `lb_update_category`, `lb_delete_category`, `lb_create_or_get_tag`, `lb_update_tag`, `lb_delete_tag`
 - **Import / Export & Tokens**: `lb_import_logs`, `lb_export_logs`, `lb_list_api_tokens`, `lb_create_api_token`, `lb_delete_api_token`
@@ -59,7 +59,7 @@ Direct client-side `.from("...")` table access is intentionally **not used**. Al
 
 ## 📦 Automated Releases (CI/CD with GitHub Actions)
 
-This repository includes a GitHub Actions workflow (`.github/workflows/release.yml`) that runs unit tests, builds R8-minified & signed Release APKs (`arm64-v8a` + `universal`) and an Android App Bundle (`.aab`), verifies signatures and SHA-256 checksums, and publishes a GitHub Release automatically whenever a version tag (`v*`, such as `v1.2.5`) is pushed.
+This repository includes a GitHub Actions workflow (`.github/workflows/release.yml`) that runs unit tests, builds R8-minified & signed Release APKs (`arm64-v8a`, `armeabi-v7a` + `universal`) and an Android App Bundle (`.aab`), verifies signatures and SHA-256 checksums, and publishes a GitHub Release automatically whenever a version tag (`v*`, such as `v1.2.5`) is pushed.
 
 ### 1. Create a Permanent Release Keystore
 
@@ -121,15 +121,20 @@ During the run:
 Once the workflow succeeds:
 1. Open the repository on GitHub and click **Releases** in the right sidebar (or `/releases`).
 2. Select the release matching your tag (e.g., `v1.2.5`).
-3. Download the asset suited for your device along with the unified checksum file:
+3. Download the asset suited for your device:
    - **`Logbook-v1.2.5-arm64-v8a.apk`** *(Recommended)* — Smaller download optimized for modern 64-bit Android phones.
+   - **`Logbook-v1.2.5-armeabi-v7a.apk`** — Optimized for older 32-bit Android phones.
    - **`Logbook-v1.2.5-universal.apk`** — Universal APK supporting all ABIs (`arm64-v8a`, `armeabi-v7a`, `x86_64`).
    - **`Logbook-v1.2.5.aab`** — Signed Android App Bundle for Google Play or `bundletool`.
-   - **`Logbook-v1.2.5-checksums.txt`** — Unified SHA-256 checksums for all release assets.
-4. Optionally verify integrity locally:
+4. Optionally verify integrity locally by comparing `sha256sum` output against the SHA-256 hash listed in the Release Notes:
    ```bash
-   sha256sum -c --ignore-missing Logbook-v1.2.5-checksums.txt
+   sha256sum Logbook-v1.2.5-arm64-v8a.apk
    ```
+5. **Installing from GitHub (Play Protect notice):** Because APKs downloaded directly from GitHub Releases are not distributed through Google Play, Android's Play Protect may show *"Play Protect hasn't seen an app from this developer before"*. Tap **More details → Install anyway** to proceed (always verify the SHA-256 hash above if unsure).
+
+## 🔒 Privacy Policy
+
+Read our [Privacy Policy](PRIVACY_POLICY.md) (also accessible in-app on the Sign-In screen, Server & Tools, and the embedded web dashboard).
 
 ## 📄 License
 

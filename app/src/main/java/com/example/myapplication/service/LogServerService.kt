@@ -743,14 +743,6 @@ class LogServerService : Service() {
                                 try {
                                     val params = call.receive<Map<String, String>>()
                                     val dbType = params["db_type"]?.trim()?.lowercase() ?: "postgres"
-                                    if (dbType != "local" && dbType != "sqlite") {
-                                        call.respond(
-                                            HttpStatusCode.Forbidden,
-                                            ErrorResponse("Public registration is disabled for cloud database.")
-                                        )
-                                        return@post
-                                    }
-
                                     val username = params["username"]?.trim() ?: ""
                                     val password = params["password"] ?: ""
                                     if (username.length < 2 || username.length > 64) {
@@ -765,6 +757,26 @@ class LogServerService : Service() {
                                             HttpStatusCode.BadRequest,
                                             ErrorResponse("Password must be between 4 and 128 characters")
                                         )
+                                        return@post
+                                    }
+
+                                    if (dbType != "local" && dbType != "sqlite") {
+                                        if (!SupabaseManager.isConfigured()) {
+                                            call.respond(
+                                                HttpStatusCode.ServiceUnavailable,
+                                                ErrorResponse("Supabase Postgres is not configured.")
+                                            )
+                                            return@post
+                                        }
+                                        when (val reg = repository.supabaseLogService.register(username, password)) {
+                                            is com.example.myapplication.data.supabase.SupabaseRegisterResult.Success -> {
+                                                call.respond(HttpStatusCode.Created, SuccessResponse(true))
+                                            }
+                                            is com.example.myapplication.data.supabase.SupabaseRegisterResult.Failure -> {
+                                                val status = if (reg.isConflict) HttpStatusCode.Conflict else HttpStatusCode.BadRequest
+                                                call.respond(status, ErrorResponse(reg.message))
+                                            }
+                                        }
                                         return@post
                                     }
 
