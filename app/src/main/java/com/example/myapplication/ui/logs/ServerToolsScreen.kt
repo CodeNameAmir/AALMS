@@ -207,7 +207,7 @@ fun ServerToolsScreen(
     if (showChangePasswordDialog) {
         ChangePasswordDialog(
             forced = false,
-            minPasswordLength = if (databaseMode == DatabaseMode.SUPABASE) 6 else 4,
+            minPasswordLength = 6,
             onDismiss = { showChangePasswordDialog = false },
             onConfirm = { currentPw, newPw, onError ->
                 viewModel.changePassword(currentPw, newPw) { ok, err ->

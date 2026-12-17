@@ -752,10 +752,10 @@ class LogServerService : Service() {
                                         )
                                         return@post
                                     }
-                                    if (password.length < 4 || password.length > 128) {
+                                    if (password.length < 6 || password.length > 128) {
                                         call.respond(
                                             HttpStatusCode.BadRequest,
-                                            ErrorResponse("Password must be between 4 and 128 characters")
+                                            ErrorResponse("Password must be between 6 and 128 characters")
                                         )
                                         return@post
                                     }
@@ -1057,8 +1057,8 @@ class LogServerService : Service() {
                                         return@post
                                     }
 
-                                    if (next.length < 4) {
-                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("New password must be at least 4 characters"))
+                                    if (next.length < 6) {
+                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("New password must be at least 6 characters"))
                                         return@post
                                     }
                                     if (localUser != null && PasswordUtils.checkPassword(current, localUser.passwordHash)) {
@@ -1112,10 +1112,10 @@ class LogServerService : Service() {
                                     }
                                     val req = call.receive<AdminCreateUserRequest>()
                                     val cleanUsername = req.username.trim()
-                                    if (cleanUsername.isBlank() || req.password.length < 4) {
+                                    if (cleanUsername.isBlank() || req.password.length < 6) {
                                         call.respond(
                                             HttpStatusCode.BadRequest,
-                                            ErrorResponse("Username and password (min 4 characters) are required.")
+                                            ErrorResponse("Username and password (min 6 characters) are required.")
                                         )
                                         return@post
                                     }

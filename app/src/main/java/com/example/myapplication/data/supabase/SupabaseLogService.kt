@@ -499,8 +499,8 @@ class SupabaseLogService {
         if (cleanUsername.length < 2 || cleanUsername.length > 64) {
             return SupabaseRegisterResult.Failure("Username must be between 2 and 64 characters.")
         }
-        if (passwordPlain.length < 4 || passwordPlain.length > 128) {
-            return SupabaseRegisterResult.Failure("Password must be between 4 and 128 characters.")
+        if (passwordPlain.length < 6 || passwordPlain.length > 128) {
+            return SupabaseRegisterResult.Failure("Password must be between 6 and 128 characters.")
         }
         return try {
             val response = client.postgrest.rpc(
@@ -1017,7 +1017,7 @@ class SupabaseLogService {
         return created.id
     }
 
-    suspend fun updateLog(log: LogEntry, tagIds: List<String>? = null) {
+    suspend fun updateLog(log: LogEntry, tagIds: List<String>? = null, refreshAfter: Boolean = true) {
         val client = SupabaseManager.getClient() ?: return
         val token = requireToken()
         val catId = log.categoryId?.takeIf { it.isNotBlank() }
@@ -1045,10 +1045,14 @@ class SupabaseLogService {
                 put("p_pinned", log.pinned)
             }
         )
-        invalidateCacheAndRefresh()
+        if (refreshAfter) invalidateCacheAndRefresh()
     }
 
-    suspend fun deleteLogById(id: String, @Suppress("UNUSED_PARAMETER") userId: String) {
+    suspend fun deleteLogById(
+        id: String,
+        @Suppress("UNUSED_PARAMETER") userId: String,
+        refreshAfter: Boolean = true
+    ) {
         val client = SupabaseManager.getClient() ?: return
         val token = requireToken()
         client.postgrest.rpc(
@@ -1058,6 +1062,10 @@ class SupabaseLogService {
                 put("p_id", id)
             }
         )
+        if (refreshAfter) invalidateCacheAndRefresh()
+    }
+
+    fun refreshWorkspaceCache() {
         invalidateCacheAndRefresh()
     }
 

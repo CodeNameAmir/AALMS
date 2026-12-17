@@ -113,7 +113,7 @@ class LogViewModel(
 
     val filteredLogs: StateFlow<List<LogWithCategory>> = logsUiState
         .map { state -> (state as? LogsUiState.Ready)?.logs ?: emptyList() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private data class FilterData(
         val userId: String,
@@ -513,109 +513,262 @@ class LogViewModel(
         userManager.logout()
     }
 
-    fun exportLogs(context: Context, uri: Uri, format: String) {
-        viewModelScope.launch {
-            val logs = filteredLogs.value
-            withContext(Dispatchers.IO) {
-                if (format == "json") {
-                    ImportExportUtils.exportToJson(context, uri, logs)
-                } else {
-                    ImportExportUtils.exportToCsv(context, uri, logs)
-                }
+    fun bulkSetPinned(
+        logs: List<LogWithCategory>,
+        pinned: Boolean,
+        onComplete: () -> Unit = {}
+    ) = viewModelScope.launch {
+        try {
+            val changed = withContext(Dispatchers.IO) {
+                repository.bulkSetPinned(logs, pinned)
             }
-            withContext(Dispatchers.Main) {
-                Toast.makeText(context, "Export complete", Toast.LENGTH_SHORT).show()
+            val msg = if (changed == 0) {
+                if (pinned) "Selected logs already pinned" else "Selected logs already unpinned"
+            } else {
+                if (pinned) "Pinned $changed log${if (changed == 1) "" else "s"}"
+                else "Unpinned $changed log${if (changed == 1) "" else "s"}"
+            }
+            showToast(msg)
+            onComplete()
+        } catch (e: Exception) {
+            showToast(repository.formatSupabaseError(e, "lb_update_log"), isError = true)
+        }
+    }
+
+    fun bulkSetCategory(
+        logs: List<LogWithCategory>,
+        categoryId: String?,
+        categoryLabel: String,
+        onComplete: () -> Unit = {}
+    ) = viewModelScope.launch {
+        try {
+            val changed = withContext(Dispatchers.IO) {
+                repository.bulkSetCategory(logs, categoryId)
+            }
+            showToast(
+                if (changed == 0) "Category unchanged"
+                else "Moved $changed log${if (changed == 1) "" else "s"} to $categoryLabel"
+            )
+            onComplete()
+        } catch (e: Exception) {
+            showToast(repository.formatSupabaseError(e, "lb_update_log"), isError = true)
+        }
+    }
+
+    fun bulkModifyTag(
+        logs: List<LogWithCategory>,
+        tagId: String?,
+        pendingTagName: String?,
+        add: Boolean,
+        onComplete: () -> Unit = {}
+    ) = viewModelScope.launch {
+        val uid = _userId.value ?: return@launch
+        try {
+            val resolvedTag = withContext(Dispatchers.IO) {
+                if (!tagId.isNullOrBlank()) {
+                    allTags.value.find { it.id == tagId }
+                } else {
+                    val clean = pendingTagName?.trim()?.removePrefix("#")?.trim().orEmpty()
+                    if (clean.isEmpty()) null
+                    else {
+                        val existing = allTags.value.find { it.name.equals(clean, ignoreCase = true) }
+                        if (existing != null) existing
+                        else {
+                            val palette = listOf("#3b82f6", "#f59e0b", "#10b981", "#8b5cf6", "#ec4899", "#06b6d4", "#ef4444", "#64748b")
+                            val newTag = Tag(
+                                id = java.util.UUID.randomUUID().toString(),
+                                userId = uid,
+                                name = clean,
+                                color = palette[allTags.value.size % palette.size]
+                            )
+                            val createdId = repository.insertTag(newTag)
+                            newTag.copy(id = createdId)
+                        }
+                    }
+                }
+            } ?: return@launch
+
+            val changed = withContext(Dispatchers.IO) {
+                repository.bulkModifyTag(logs, resolvedTag.id, add)
+            }
+            showToast(
+                if (changed == 0) {
+                    if (add) "All selected logs already have #${resolvedTag.name}"
+                    else "None of the selected logs have #${resolvedTag.name}"
+                } else {
+                    if (add) "Added #${resolvedTag.name} to $changed log${if (changed == 1) "" else "s"}"
+                    else "Removed #${resolvedTag.name} from $changed log${if (changed == 1) "" else "s"}"
+                }
+            )
+            onComplete()
+        } catch (e: Exception) {
+            showToast(repository.formatSupabaseError(e, "lb_update_log"), isError = true)
+        }
+    }
+
+    fun bulkDeleteLogs(
+        logs: List<LogWithCategory>,
+        onComplete: () -> Unit = {}
+    ) = viewModelScope.launch {
+        try {
+            val deleted = withContext(Dispatchers.IO) {
+                repository.bulkDeleteLogs(logs)
+            }
+            showToast("Deleted $deleted log${if (deleted == 1) "" else "s"}")
+            onComplete()
+        } catch (e: Exception) {
+            showToast(repository.formatSupabaseError(e, "lb_delete_log"), isError = true)
+        }
+    }
+
+    fun formatLogsAsJson(logs: List<LogWithCategory>): String {
+        val external = with(ImportExportUtils) { logs.map { it.toExternal() } }
+        return ImportExportUtils.gson.toJson(external)
+    }
+
+    fun exportLogs(
+        context: Context,
+        uri: Uri,
+        format: String,
+        subsetLogs: List<LogWithCategory>? = null
+    ) {
+        viewModelScope.launch {
+            try {
+                val uid = _userId.value ?: userManager.loggedInUserId.first()
+                if (uid.isNullOrBlank()) {
+                    showToast("Cannot export: not signed in", isError = true)
+                    Toast.makeText(context, "Cannot export: not signed in", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val logs = withContext(Dispatchers.IO) {
+                    subsetLogs ?: repository.getLogsForExport(uid)
+                }
+                withContext(Dispatchers.IO) {
+                    if (format == "json") {
+                        ImportExportUtils.exportToJson(context, uri, logs)
+                    } else {
+                        ImportExportUtils.exportToCsv(context, uri, logs)
+                    }
+                }
+                val msg = if (logs.isEmpty()) "Exported 0 logs" else "Exported ${logs.size} log${if (logs.size == 1) "" else "s"}"
+                showToast(msg)
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                val errMsg = "Export failed: ${e.localizedMessage ?: "unknown error"}"
+                showToast(errMsg, isError = true)
+                Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
             }
         }
     }
 
     fun importLogs(context: Context, uri: Uri, format: String = "json") {
         viewModelScope.launch {
-            val userId = _userId.value ?: return@launch
-            val imported = withContext(Dispatchers.IO) {
-                if (format == "json") {
-                    ImportExportUtils.importFromJson(context, uri)
-                } else {
-                    ImportExportUtils.importFromCsv(context, uri)
+            try {
+                val userId = _userId.value ?: userManager.loggedInUserId.first()
+                if (userId.isNullOrBlank()) {
+                    Toast.makeText(context, "Cannot import: not signed in", Toast.LENGTH_SHORT).show()
+                    return@launch
                 }
-            }
-            if (imported != null) {
-                val categories = allCategories.value.toMutableList()
-                val tags = allTags.value.toMutableList()
-
-                imported.forEach { extLog ->
-                    // Resolve category
-                    var catId: String? = null
-
-                    if (!extLog.categoryId.isNullOrBlank() && categories.any { it.id == extLog.categoryId }) {
-                        catId = extLog.categoryId
-                    }
-
-                    if (catId == null && !extLog.categoryName.isNullOrBlank()) {
-                        val match = categories.find { it.name.equals(extLog.categoryName, ignoreCase = true) }
-                        catId = if (match != null) {
-                            match.id
-                        } else {
-                            val newCat = Category(
-                                userId = userId,
-                                name = extLog.categoryName,
-                                color = extLog.categoryColor ?: "#3b82f6"
-                            )
-                            val newId = repository.insertCategory(newCat)
-                            categories.add(newCat.copy(id = newId))
-                            newId
-                        }
-                    }
-
-                    if (catId == null) {
-                        catId = categories.find { it.name.equals("General", ignoreCase = true) }?.id
-                            ?: categories.firstOrNull()?.id
-                    }
-
-                    // Resolve tags
-                    val resolvedTagIds = mutableListOf<String>()
-                    extLog.tags.forEach { tagName ->
-                        val cleanName = tagName.trim()
-                        if (cleanName.isNotEmpty()) {
-                            val existingTag = tags.find { it.name.equals(cleanName, ignoreCase = true) }
-                            if (existingTag != null) {
-                                resolvedTagIds.add(existingTag.id)
-                            } else {
-                                val newTag = Tag(userId = userId, name = cleanName)
-                                val newTagId = repository.insertTag(newTag)
-                                tags.add(newTag.copy(id = newTagId))
-                                resolvedTagIds.add(newTagId)
-                            }
-                        }
-                    }
-
-                    val timestamp = ImportExportUtils.parseTimestamp(extLog.createdAt)
-                    val updatedTs = if (!extLog.updatedAt.isNullOrBlank()) {
-                        ImportExportUtils.parseTimestamp(extLog.updatedAt)
+                val imported = withContext(Dispatchers.IO) {
+                    if (format == "json") {
+                        ImportExportUtils.importFromJson(context, uri)
                     } else {
-                        timestamp
+                        ImportExportUtils.importFromCsv(context, uri)
                     }
+                }
+                if (imported == null) {
+                    showToast("Could not parse import file", isError = true)
+                    Toast.makeText(context, "Could not parse import file", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                if (imported.isEmpty()) {
+                    showToast("No logs found in file", isError = true)
+                    Toast.makeText(context, "No logs found in file", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
 
-                    val log = LogEntry(
-                        userId = userId,
-                        message = extLog.message,
-                        categoryId = catId,
-                        pinned = extLog.pinned,
-                        createdAt = timestamp,
-                        updatedAt = updatedTs,
-                        attachmentName = extLog.attachmentName,
-                        attachmentPath = extLog.attachmentPath,
-                        attachmentSize = extLog.attachmentSize
-                    )
-                    repository.insertLog(log, resolvedTagIds)
+                val mode = userManager.databaseMode.first()
+                val importedCount = withContext(Dispatchers.IO) {
+                    if (mode == DatabaseMode.SUPABASE) {
+                        repository.supabaseLogService.importLogsToCms(imported).imported
+                    } else {
+                        val categories = allCategories.value.toMutableList()
+                        val tags = allTags.value.toMutableList()
+
+                        imported.forEach { extLog ->
+                            var catId: String? = null
+
+                            if (!extLog.categoryId.isNullOrBlank() && categories.any { it.id == extLog.categoryId }) {
+                                catId = extLog.categoryId
+                            }
+
+                            if (catId == null && !extLog.categoryName.isNullOrBlank()) {
+                                val match = categories.find { it.name.equals(extLog.categoryName, ignoreCase = true) }
+                                catId = if (match != null) {
+                                    match.id
+                                } else {
+                                    val newCat = Category(
+                                        userId = userId,
+                                        name = extLog.categoryName,
+                                        color = extLog.categoryColor ?: "#3b82f6"
+                                    )
+                                    val newId = repository.insertCategory(newCat)
+                                    categories.add(newCat.copy(id = newId))
+                                    newId
+                                }
+                            }
+
+                            if (catId == null) {
+                                catId = categories.find { it.name.equals("General", ignoreCase = true) }?.id
+                                    ?: categories.firstOrNull()?.id
+                            }
+
+                            val resolvedTagIds = mutableListOf<String>()
+                            extLog.tags.forEach { tagName ->
+                                val cleanName = tagName.trim()
+                                if (cleanName.isNotEmpty()) {
+                                    val existingTag = tags.find { it.name.equals(cleanName, ignoreCase = true) }
+                                    if (existingTag != null) {
+                                        resolvedTagIds.add(existingTag.id)
+                                    } else {
+                                        val newTag = Tag(userId = userId, name = cleanName)
+                                        val newTagId = repository.insertTag(newTag)
+                                        tags.add(newTag.copy(id = newTagId))
+                                        resolvedTagIds.add(newTagId)
+                                    }
+                                }
+                            }
+
+                            val timestamp = ImportExportUtils.parseTimestamp(extLog.createdAt)
+                            val updatedTs = if (!extLog.updatedAt.isNullOrBlank()) {
+                                ImportExportUtils.parseTimestamp(extLog.updatedAt)
+                            } else {
+                                timestamp
+                            }
+
+                            val log = LogEntry(
+                                userId = userId,
+                                message = extLog.message,
+                                categoryId = catId,
+                                pinned = extLog.pinned,
+                                createdAt = timestamp,
+                                updatedAt = updatedTs,
+                                attachmentName = extLog.attachmentName,
+                                attachmentPath = extLog.attachmentPath,
+                                attachmentSize = extLog.attachmentSize
+                            )
+                            repository.insertLog(log, resolvedTagIds)
+                        }
+                        imported.size
+                    }
                 }
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Imported ${imported.size} logs", Toast.LENGTH_SHORT).show()
-                }
-            } else {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Import failed", Toast.LENGTH_SHORT).show()
-                }
+                val msg = "Imported $importedCount log${if (importedCount == 1) "" else "s"}"
+                showToast(msg)
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                val errMsg = "Import failed: ${e.localizedMessage ?: "unknown error"}"
+                showToast(errMsg, isError = true)
+                Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
             }
         }
     }

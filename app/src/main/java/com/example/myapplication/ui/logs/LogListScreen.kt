@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -114,6 +115,48 @@ fun LogListScreen(
     var showComposerOverlay by remember { mutableStateOf(false) }
     var editingLog by remember { mutableStateOf<LogWithCategory?>(null) }
     var logToDelete by remember { mutableStateOf<LogEntry?>(null) }
+    var selectedLogIds by remember { mutableStateOf(emptySet<String>()) }
+    var showBulkCategoryDialog by remember { mutableStateOf(false) }
+    var showBulkTagDialog by remember { mutableStateOf(false) }
+    var showBulkDeleteDialog by remember { mutableStateOf(false) }
+
+    val selectedLogs = remember(logs, selectedLogIds) {
+        logs.filter { it.log.id in selectedLogIds }
+    }
+    val isSelectionMode = selectedLogs.isNotEmpty()
+    val allSelected = logs.isNotEmpty() && selectedLogs.size == logs.size
+    val allSelectedPinned = isSelectionMode && selectedLogs.all { it.log.pinned }
+
+    LaunchedEffect(logs) {
+        if (selectedLogIds.isNotEmpty()) {
+            val validIds = logs.map { it.log.id }.toSet()
+            val pruned = selectedLogIds.intersect(validIds)
+            if (pruned.size != selectedLogIds.size) {
+                selectedLogIds = pruned
+            }
+        }
+    }
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedLogIds = emptySet()
+    }
+
+    val bulkExportJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null && selectedLogs.isNotEmpty()) {
+            viewModel.exportLogs(context, uri, "json", subsetLogs = selectedLogs)
+            selectedLogIds = emptySet()
+        }
+    }
+    val bulkExportCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null && selectedLogs.isNotEmpty()) {
+            viewModel.exportLogs(context, uri, "csv", subsetLogs = selectedLogs)
+            selectedLogIds = emptySet()
+        }
+    }
 
     LaunchedEffect(toastState?.id) {
         if (toastState != null) {
@@ -154,7 +197,7 @@ fun LogListScreen(
     if (mustChangePassword) {
         ChangePasswordDialog(
             forced = true,
-            minPasswordLength = if (databaseMode == DatabaseMode.SUPABASE) 6 else 4,
+            minPasswordLength = 6,
             onDismiss = {},
             onConfirm = { currentPw, newPw, onError ->
                 viewModel.changePassword(currentPw, newPw) { ok, err ->
@@ -180,39 +223,86 @@ fun LogListScreen(
         )
     }
 
+    if (showBulkCategoryDialog && isSelectionMode) {
+        BulkCategoryDialog(
+            selectedCount = selectedLogs.size,
+            categories = categories,
+            onDismiss = { showBulkCategoryDialog = false },
+            onSelectCategory = { catId, label ->
+                showBulkCategoryDialog = false
+                viewModel.bulkSetCategory(selectedLogs, catId, label) {
+                    selectedLogIds = emptySet()
+                }
+            }
+        )
+    }
+
+    if (showBulkTagDialog && isSelectionMode) {
+        BulkTagDialog(
+            selectedCount = selectedLogs.size,
+            tags = tags,
+            onDismiss = { showBulkTagDialog = false },
+            onApplyTag = { tagId, pendingName, add ->
+                showBulkTagDialog = false
+                viewModel.bulkModifyTag(selectedLogs, tagId, pendingName, add) {
+                    selectedLogIds = emptySet()
+                }
+            }
+        )
+    }
+
+    if (showBulkDeleteDialog && isSelectionMode) {
+        BulkDeleteConfirmDialog(
+            selectedCount = selectedLogs.size,
+            onDismiss = { showBulkDeleteDialog = false },
+            onConfirm = {
+                showBulkDeleteDialog = false
+                viewModel.bulkDeleteLogs(selectedLogs) {
+                    selectedLogIds = emptySet()
+                }
+            }
+        )
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = MaterialTheme.colorScheme.background,
             floatingActionButton = {
-                ExtendedFloatingActionButton(
-                    onClick = {
-                        editingLog = null
-                        showComposerOverlay = true
-                    },
-                    shape = CircleShape,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    elevation = FloatingActionButtonDefaults.elevation(
-                        defaultElevation = 6.dp,
-                        pressedElevation = 8.dp
-                    ),
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .testTag("add_log_fab")
+                AnimatedVisibility(
+                    visible = !isSelectionMode,
+                    enter = fadeIn(),
+                    exit = fadeOut()
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "Create new log",
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "New Log",
-                        fontFamily = GeistFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp
-                    )
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            editingLog = null
+                            showComposerOverlay = true
+                        },
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        elevation = FloatingActionButtonDefaults.elevation(
+                            defaultElevation = 6.dp,
+                            pressedElevation = 8.dp
+                        ),
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .testTag("add_log_fab")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Create new log",
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "New Log",
+                            fontFamily = GeistFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                    }
                 }
             }
         ) { padding ->
@@ -223,6 +313,13 @@ fun LogListScreen(
             ) {
                 // Sticky Obsidian Log Feed Header + Search + Filter Strip
                 ObsidianFeedHeader(
+                    isSelectionMode = isSelectionMode,
+                    selectedCount = selectedLogs.size,
+                    allSelected = allSelected,
+                    onClearSelection = { selectedLogIds = emptySet() },
+                    onToggleSelectAll = {
+                        selectedLogIds = if (allSelected) emptySet() else logs.map { it.log.id }.toSet()
+                    },
                     isServerRunning = isServerRunning,
                     activeServerPort = activeServerPort,
                     onToggleServer = { toggleServer() },
@@ -427,13 +524,24 @@ fun LogListScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(logs, key = { it.log.id }) { logWithCat ->
+                                val logId = logWithCat.log.id
+                                val isSelected = logId in selectedLogIds
                                 ObsidianLogCard(
                                     logWithCat = logWithCat,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = isSelected,
+                                    onToggleSelect = {
+                                        selectedLogIds = if (isSelected) {
+                                            selectedLogIds - logId
+                                        } else {
+                                            selectedLogIds + logId
+                                        }
+                                    },
                                     onLogClick = {
                                         editingLog = logWithCat
                                         showComposerOverlay = true
                                     },
-                                    onPinClick = { viewModel.togglePin(logWithCat.log.id) },
+                                    onPinClick = { viewModel.togglePin(logId) },
                                     onTagClick = { tagId ->
                                         viewModel.onTagSelected(if (selectedTagId == tagId) "" else tagId)
                                     },
@@ -454,7 +562,38 @@ fun LogListScreen(
             }
         }
 
-        // Floating Toast Pill above FAB
+        // Floating Bottom Bulk Action Bar (replaces FAB during selection mode)
+        BulkActionBar(
+            visible = isSelectionMode,
+            allSelectedPinned = allSelectedPinned,
+            onPinToggle = {
+                viewModel.bulkSetPinned(selectedLogs, pinned = !allSelectedPinned) {
+                    selectedLogIds = emptySet()
+                }
+            },
+            onCategoryClick = { showBulkCategoryDialog = true },
+            onTagClick = { showBulkTagDialog = true },
+            onExportJsonClick = {
+                bulkExportJsonLauncher.launch("logs_selected_${System.currentTimeMillis()}.json")
+            },
+            onExportCsvClick = {
+                bulkExportCsvLauncher.launch("logs_selected_${System.currentTimeMillis()}.csv")
+            },
+            onCopyJsonClick = {
+                val json = viewModel.formatLogsAsJson(selectedLogs)
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Selected Logs JSON", json))
+                viewModel.showToast("Copied ${selectedLogs.size} logs as JSON")
+                selectedLogIds = emptySet()
+            },
+            onDeleteClick = { showBulkDeleteDialog = true },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        )
+
+        // Floating Toast Pill above FAB / BulkActionBar
         AnimatedVisibility(
             visible = toastState != null,
             enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
@@ -462,7 +601,7 @@ fun LogListScreen(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 16.dp, bottom = 84.dp)
+                .padding(end = 16.dp, bottom = 92.dp)
         ) {
             toastState?.let { toast ->
                 FloatingToastPill(
@@ -492,6 +631,11 @@ private fun LogsLoadingState() {
 
 @Composable
 private fun ObsidianFeedHeader(
+    isSelectionMode: Boolean,
+    selectedCount: Int,
+    allSelected: Boolean,
+    onClearSelection: () -> Unit,
+    onToggleSelectAll: () -> Unit,
     isServerRunning: Boolean,
     activeServerPort: Int,
     onToggleServer: () -> Unit,
@@ -526,37 +670,45 @@ private fun ObsidianFeedHeader(
                     .padding(top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Row 1: Terminal Brand + Server Status Pill + Tools Hub Button
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                if (isSelectionMode) {
+                    BulkSelectionTopBar(
+                        selectedCount = selectedCount,
+                        allSelected = allSelected,
+                        onClearSelection = onClearSelection,
+                        onToggleSelectAll = onToggleSelectAll
+                    )
+                } else {
+                    // Row 1: Terminal Brand + Server Status Pill + Tools Hub Button
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_logbook_mark_dark),
-                            contentDescription = "Logbook logo",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(30.dp)
-                        )
-                        Text(
-                            text = "Logbook",
-                            fontFamily = SpaceGroteskFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 17.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_logbook_mark_dark),
+                                contentDescription = "Logbook logo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Text(
+                                text = "Logbook",
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 17.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                         if (isServerRunning) {
                             // Live Server Address Pill + Stop action
                             Surface(
@@ -635,6 +787,7 @@ private fun ObsidianFeedHeader(
                                 )
                             }
                         }
+                    }
                     }
                 }
 
@@ -1051,6 +1204,9 @@ private fun DropdownPill(
 @Composable
 private fun ObsidianLogCard(
     logWithCat: LogWithCategory,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelect: () -> Unit,
     onLogClick: () -> Unit,
     onPinClick: () -> Unit,
     onTagClick: (String) -> Unit,
@@ -1088,22 +1244,29 @@ private fun ObsidianLogCard(
         onCopyClick()
     }
 
+    val cardColor = if (isSelected) {
+        lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.primaryContainer, 0.24f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
+    val cardBorder = when {
+        isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        log.pinned -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+        else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(
-            1.dp,
-            if (log.pinned) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outlineVariant
-        ),
+        color = cardColor,
+        border = cardBorder,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
-                onClick = onLogClick,
+                onClick = { if (isSelectionMode) onToggleSelect() else onLogClick() },
                 onLongClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    copyMessage()
+                    onToggleSelect()
                 }
             )
             .testTag("log_item_${log.id}")
@@ -1114,7 +1277,7 @@ private fun ObsidianLogCard(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Card Header: Category + Tags on left; Attachment + Timestamp + Copy + Menu on right
+            // Card Header: Selection indicator + Category + Tags on left; Timestamp + Copy + Menu on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1125,6 +1288,18 @@ private fun ObsidianLogCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (isSelectionMode) {
+                        Icon(
+                            imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                            contentDescription = if (isSelected) "Selected" else "Not selected",
+                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .align(Alignment.CenterVertically)
+                                .testTag("log_select_indicator_${log.id}")
+                        )
+                    }
+
                     // Category pill: neutral surface + crisp colored dot (keeps chrome quiet)
                     Surface(
                         shape = CircleShape,
@@ -1168,7 +1343,9 @@ private fun ObsidianLogCard(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.clickable { onTagClick(tag.id) }
+                            modifier = Modifier.clickable {
+                                if (isSelectionMode) onToggleSelect() else onTagClick(tag.id)
+                            }
                         ) {
                             Text(
                                 text = "#${tag.name}",
@@ -1194,25 +1371,26 @@ private fun ObsidianLogCard(
                         color = MaterialTheme.colorScheme.outline
                     )
 
-                    Icon(
-                        imageVector = if (copiedFlash) Icons.Default.Check else Icons.Default.ContentCopy,
-                        contentDescription = "Copy log message",
-                        tint = if (copiedFlash) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(17.dp)
-                            .clickable { copyMessage() }
-                    )
-
-                    var menuExpanded by remember { mutableStateOf(false) }
-                    Box {
+                    if (!isSelectionMode) {
                         Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Actions",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            imageVector = if (copiedFlash) Icons.Default.Check else Icons.Default.ContentCopy,
+                            contentDescription = "Copy log message",
+                            tint = if (copiedFlash) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
-                                .size(18.dp)
-                                .clickable { menuExpanded = true }
+                                .size(17.dp)
+                                .clickable { copyMessage() }
                         )
+
+                        var menuExpanded by remember { mutableStateOf(false) }
+                        Box {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Actions",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable { menuExpanded = true }
+                            )
                         DropdownMenu(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
@@ -1259,6 +1437,7 @@ private fun ObsidianLogCard(
                                     menuExpanded = false
                                 }
                             )
+                        }
                         }
                     }
                 }

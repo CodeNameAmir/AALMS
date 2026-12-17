@@ -474,6 +474,7 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
           </div>
+          <p id="passwordHint" style="display:none;margin-top:6px;font-size:0.74rem;color:var(--text-dim)"></p>
         </div>
 
         <button type="submit" class="submit-btn" id="submitBtn">
@@ -524,6 +525,8 @@
         signup: 'Create Account',
         signingUp: 'Creating account…',
         accountCreated: 'Account created! You can now sign in.',
+        passwordHint: 'Use at least 6 characters',
+        passwordTooShort: 'Password must be between 6 and 128 characters.',
         note: 'Public registration is open for both Local SQLite and Supabase Cloud.',
         pgNotConfigured: 'Supabase Postgres is not configured (set SUPABASE_KEY in Secrets).',
         needAccount: "Don't have an account?",
@@ -552,6 +555,8 @@
         signup: 'ساخت حساب کاربری',
         signingUp: 'در حال ساخت حساب…',
         accountCreated: 'حساب ساخته شد! اکنون می‌توانید وارد شوید.',
+        passwordHint: 'حداقل ۶ کاراکتر وارد کنید',
+        passwordTooShort: 'رمز عبور باید بین ۶ تا ۱۲۸ کاراکتر باشد.',
         note: 'ثبت‌نام عمومی برای هر دو حالت لوکال و ابری Supabase فعال است.',
         pgNotConfigured: 'اتصال Supabase تنظیم نشده است (مقدار SUPABASE_KEY را بررسی کنید).',
         needAccount: 'حساب کاربری ندارید؟',
@@ -616,6 +621,20 @@
       document.getElementById('submitLabel').textContent = authMode === 'signup' ? t.signup : t.signin;
       document.getElementById('switchPrompt').textContent = authMode === 'signup' ? t.haveAccount : t.needAccount;
       document.getElementById('switchModeBtn').textContent = authMode === 'signup' ? t.signinLink : t.signupLink;
+      const pwInput = document.getElementById('password');
+      const pwHint = document.getElementById('passwordHint');
+      if (authMode === 'signup') {
+        pwInput.setAttribute('minlength', '6');
+        pwInput.setAttribute('maxlength', '128');
+        pwInput.setAttribute('autocomplete', 'new-password');
+        pwHint.textContent = t.passwordHint;
+        pwHint.style.display = 'block';
+      } else {
+        pwInput.removeAttribute('minlength');
+        pwInput.removeAttribute('maxlength');
+        pwInput.setAttribute('autocomplete', 'current-password');
+        pwHint.style.display = 'none';
+      }
     }
 
     function toggleAuthMode() {
@@ -726,6 +745,9 @@
           password: document.getElementById('password').value,
           db_type: dbType
         };
+        if (authMode === 'signup' && (payload.password.length < 6 || payload.password.length > 128)) {
+          throw new Error(t.passwordTooShort);
+        }
         const endpoint = authMode === 'signup' ? '/api/signup' : '/api/login';
         const res = await fetch(endpoint, {
           method: 'POST',

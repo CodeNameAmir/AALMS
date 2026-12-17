@@ -963,7 +963,7 @@ fun AdminUsersDialog(
                     OutlinedTextField(
                         value = newPassword,
                         onValueChange = { newPassword = it; errorMessage = null },
-                        label = { Text("Initial Password") },
+                        label = { Text("Initial Password (min 6 chars)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
@@ -997,7 +997,7 @@ fun AdminUsersDialog(
                             val cleanName = newUsername.trim()
                             when {
                                 cleanName.isBlank() -> errorMessage = "Username is required"
-                                newPassword.length < 4 -> errorMessage = "Password must be at least 4 characters"
+                                newPassword.length < 6 -> errorMessage = "Password must be at least 6 characters"
                                 else -> {
                                     isCreating = true
                                     onCreateUser(cleanName, newPassword, requirePasswordChange) { ok, err ->

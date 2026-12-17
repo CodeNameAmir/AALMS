@@ -71,7 +71,8 @@ private data class LoginStrings(
     val light: String,
     val dark: String,
     val showPassword: String,
-    val hidePassword: String
+    val hidePassword: String,
+    val passwordMinHint: String
 )
 
 private val EnglishStrings = LoginStrings(
@@ -98,7 +99,8 @@ private val EnglishStrings = LoginStrings(
     light = "Light",
     dark = "Dark",
     showPassword = "Show password",
-    hidePassword = "Hide password"
+    hidePassword = "Hide password",
+    passwordMinHint = "Use at least 6 characters"
 )
 
 private val PersianStrings = LoginStrings(
@@ -125,7 +127,8 @@ private val PersianStrings = LoginStrings(
     light = "روشن",
     dark = "تیره",
     showPassword = "نمایش رمز عبور",
-    hidePassword = "مخفی کردن رمز عبور"
+    hidePassword = "مخفی کردن رمز عبور",
+    passwordMinHint = "حداقل ۶ کاراکتر وارد کنید"
 )
 
 @Composable
@@ -161,7 +164,7 @@ fun LoginScreen(
     val canSignUp = isLocal || supabaseConfigured
     val effectiveSignUpMode = isSignUpMode && canSignUp
     val isSubmitEnabled = username.trim().isNotEmpty() &&
-        (if (effectiveSignUpMode) password.length >= 4 else password.isNotEmpty()) &&
+        (if (effectiveSignUpMode) password.length in 6..128 else password.isNotEmpty()) &&
         !loading
 
     fun submitForm() {
@@ -512,6 +515,19 @@ fun LoginScreen(
                                         cursorColor = MaterialTheme.colorScheme.primary
                                     )
                                 )
+                                if (effectiveSignUpMode) {
+                                    Text(
+                                        text = strings.passwordMinHint,
+                                        fontFamily = bodyFont,
+                                        fontSize = 11.5.sp,
+                                        color = if (password.isNotEmpty() && password.length < 6) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(top = 6.dp)
+                                    )
+                                }
 
                                 Spacer(modifier = Modifier.height(20.dp))
 

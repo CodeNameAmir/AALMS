@@ -216,7 +216,7 @@ DECLARE
 BEGIN
   v_user_id := public._verify_app_session(p_token);
 
-  IF p_new_password IS NULL OR length(p_new_password) < 4 THEN
+  IF p_new_password IS NULL OR length(p_new_password) < 6 OR length(p_new_password) > 128 THEN
     RETURN false;
   END IF;
 
@@ -299,8 +299,8 @@ BEGIN
   END IF;
 
   v_clean := trim(COALESCE(p_username, ''));
-  IF v_clean = '' OR p_password IS NULL OR length(p_password) < 4 THEN
-    RAISE EXCEPTION 'Username and password (min 4 characters) are required' USING ERRCODE = '22023';
+  IF v_clean = '' OR p_password IS NULL OR length(p_password) < 6 OR length(p_password) > 128 THEN
+    RAISE EXCEPTION 'Username and password (min 6 characters) are required' USING ERRCODE = '22023';
   END IF;
 
   IF EXISTS (SELECT 1 FROM public.users u WHERE lower(u.username) = lower(v_clean)) THEN
@@ -687,6 +687,27 @@ $$;
 
 -- Allow the client role (`anon` / `authenticated`) ONLY to execute these RPCs.
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
+
+REVOKE ALL ON FUNCTION
+  public.app_login(text, text),
+  public.app_logout(text),
+  public.app_me(text),
+  public.app_change_password(text, text, text),
+  public.app_admin_list_users(text),
+  public.app_admin_create_user(text, text, text, boolean),
+  public.app_seed_defaults(text),
+  public.app_get_categories(text),
+  public.app_upsert_category(text, uuid, text, text),
+  public.app_delete_category(text, uuid),
+  public.app_get_tags(text),
+  public.app_upsert_tag(text, uuid, text, text),
+  public.app_delete_tag(text, uuid),
+  public.app_get_logs(text),
+  public.app_get_log_tags(text),
+  public.app_upsert_log(text, uuid, text, uuid, boolean, uuid[], boolean, text, text, bigint, timestamp with time zone, timestamp with time zone),
+  public.app_toggle_pin(text, uuid),
+  public.app_delete_log(text, uuid)
+FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION
   public.app_login(text, text),

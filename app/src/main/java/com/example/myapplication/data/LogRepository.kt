@@ -210,6 +210,103 @@ class LogRepository(
         }
     }
 
+    suspend fun getLogsForExport(userId: String): List<LogWithCategory> {
+        val mode = userManager.databaseMode.first()
+        if (mode == DatabaseMode.SUPABASE) {
+            supabaseLogService.ensureWorkspaceReachable(userId, forceRefresh = false)
+            return supabaseLogService.fetchAllLogsWithDetails(userId)
+        }
+        return logDao.getFilteredLogs(userId, "", "", "").first()
+    }
+
+    suspend fun bulkSetPinned(logs: List<LogWithCategory>, pinned: Boolean): Int {
+        if (logs.isEmpty()) return 0
+        val mode = userManager.databaseMode.first()
+        val now = System.currentTimeMillis()
+        var updated = 0
+        for (item in logs) {
+            if (item.log.pinned == pinned) continue
+            val nextLog = item.log.copy(pinned = pinned, updatedAt = now)
+            if (mode == DatabaseMode.SUPABASE) {
+                supabaseLogService.updateLog(nextLog, null, refreshAfter = false)
+            } else {
+                logDao.updateLog(nextLog)
+            }
+            updated++
+        }
+        if (mode == DatabaseMode.SUPABASE && updated > 0) {
+            supabaseLogService.refreshWorkspaceCache()
+        }
+        return updated
+    }
+
+    suspend fun bulkSetCategory(logs: List<LogWithCategory>, categoryId: String?): Int {
+        if (logs.isEmpty()) return 0
+        val mode = userManager.databaseMode.first()
+        val now = System.currentTimeMillis()
+        var updated = 0
+        for (item in logs) {
+            val normalizedNew = categoryId?.takeIf { it.isNotBlank() }
+            val normalizedCur = item.log.categoryId?.takeIf { it.isNotBlank() }
+            if (normalizedNew == normalizedCur) continue
+            val nextLog = item.log.copy(categoryId = normalizedNew, updatedAt = now)
+            if (mode == DatabaseMode.SUPABASE) {
+                supabaseLogService.updateLog(nextLog, null, refreshAfter = false)
+            } else {
+                logDao.updateLog(nextLog)
+            }
+            updated++
+        }
+        if (mode == DatabaseMode.SUPABASE && updated > 0) {
+            supabaseLogService.refreshWorkspaceCache()
+        }
+        return updated
+    }
+
+    suspend fun bulkModifyTag(logs: List<LogWithCategory>, tagId: String, add: Boolean): Int {
+        if (logs.isEmpty()) return 0
+        val mode = userManager.databaseMode.first()
+        val now = System.currentTimeMillis()
+        var updated = 0
+        for (item in logs) {
+            val currentTagIds = item.tags.map { it.id }
+            val hasTag = currentTagIds.contains(tagId)
+            if (add && hasTag) continue
+            if (!add && !hasTag) continue
+            val nextTagIds = if (add) currentTagIds + tagId else currentTagIds.filterNot { it == tagId }
+            val nextLog = item.log.copy(updatedAt = now)
+            if (mode == DatabaseMode.SUPABASE) {
+                supabaseLogService.updateLog(nextLog, nextTagIds, refreshAfter = false)
+            } else {
+                logDao.updateLog(nextLog)
+                logDao.replaceTagsForLog(nextLog.id, nextTagIds, nextLog.userId)
+            }
+            updated++
+        }
+        if (mode == DatabaseMode.SUPABASE && updated > 0) {
+            supabaseLogService.refreshWorkspaceCache()
+        }
+        return updated
+    }
+
+    suspend fun bulkDeleteLogs(logs: List<LogWithCategory>): Int {
+        if (logs.isEmpty()) return 0
+        val mode = userManager.databaseMode.first()
+        var deleted = 0
+        for (item in logs) {
+            if (mode == DatabaseMode.SUPABASE) {
+                supabaseLogService.deleteLogById(item.log.id, item.log.userId, refreshAfter = false)
+            } else {
+                logDao.deleteLog(item.log)
+            }
+            deleted++
+        }
+        if (mode == DatabaseMode.SUPABASE && deleted > 0) {
+            supabaseLogService.refreshWorkspaceCache()
+        }
+        return deleted
+    }
+
     suspend fun insertCategory(category: Category): String {
         val mode = userManager.databaseMode.first()
         val finalCat = if (category.id.isBlank()) category.copy(id = UUID.randomUUID().toString()) else category

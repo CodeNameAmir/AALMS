@@ -1961,7 +1961,7 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
           </div>
           <div class="field">
             <label>Initial Password</label>
-            <input type="password" id="auPassword" placeholder="Min 4 characters" autocomplete="new-password" />
+            <input type="password" id="auPassword" placeholder="Min 6 characters" autocomplete="new-password" />
           </div>
         </div>
         <div class="field pin-field" style="margin-bottom:14px">
@@ -4943,8 +4943,8 @@ td.col-tags .tag-list{flex-wrap:nowrap; overflow:hidden}
     const username = $('#auUsername').value.trim();
     const password = $('#auPassword').value;
     const mustChange = $('#auMustChange').checked;
-    if (!username || password.length < 4) {
-      toast('Username and password (min 4 characters) required', 'error');
+    if (!username || password.length < 6) {
+      toast('Username and password (min 6 characters) required', 'error');
       return;
     }
     const btn = $('#auCreateBtn');

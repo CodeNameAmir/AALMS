@@ -76,4 +76,15 @@ class ImportExportUtilsTest {
         assertTrue(entry.pinned)
         assertEquals("Timeout calling endpoint", entry.message)
     }
+
+    @Test
+    fun testImportFromCsvContent_HandlesMultilineQuotedMessage() {
+        val csv = "id,category,tags,pinned,message,attachment,attachment_size,created_at,updated_at\n" +
+            "\"log-2\",\"Deploy\",\"prod|v2\",FALSE,\"Line one\nLine two with \"\"quotes\"\"\",\"\",0,2026-07-04T10:49:02Z,2026-07-04T10:49:02Z"
+        val parsed = ImportExportUtils.importFromCsvContent(csv)
+        assertNotNull(parsed)
+        assertEquals(1, parsed!!.size)
+        assertEquals("log-2", parsed[0].id)
+        assertEquals("Line one\nLine two with \"quotes\"", parsed[0].message)
+    }
 }

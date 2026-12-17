@@ -368,8 +368,8 @@ class UserManager(
             if (cleanUsername.length < 2 || cleanUsername.length > 64) {
                 return Pair(false, "Username must be between 2 and 64 characters.")
             }
-            if (passwordPlain.length < 4 || passwordPlain.length > 128) {
-                return Pair(false, "Password must be between 4 and 128 characters.")
+            if (passwordPlain.length < 6 || passwordPlain.length > 128) {
+                return Pair(false, "Password must be between 6 and 128 characters.")
             }
 
             if (databaseMode.first() == DatabaseMode.SUPABASE) {
@@ -417,8 +417,8 @@ class UserManager(
                 return Pair(false, "Public registration is closed. Only an administrator can create new accounts.")
             }
             val cleanUsername = username.trim().ifBlank { "admin" }
-            if (passwordPlain.length < 4) {
-                return Pair(false, "Password must be at least 4 characters")
+            if (passwordPlain.length < 6) {
+                return Pair(false, "Password must be at least 6 characters")
             }
             val adminUser = User(
                 username = cleanUsername,
@@ -472,8 +472,8 @@ class UserManager(
         }
 
         val cleanUsername = newUsername.trim()
-        if (cleanUsername.isBlank() || passwordPlain.length < 4) {
-            return Pair(false, "Username and password (min 4 characters) are required.")
+        if (cleanUsername.isBlank() || passwordPlain.length < 6) {
+            return Pair(false, "Username and password (min 6 characters) are required.")
         }
         if (logDao.getUserByUsername(cleanUsername) != null) {
             return Pair(false, "Username \"$cleanUsername\" already exists.")
@@ -530,8 +530,8 @@ class UserManager(
             return Pair(true, null)
         }
 
-        if (newPassword.length < 4) {
-            return Pair(false, "New password must be at least 4 characters.")
+        if (newPassword.length < 6) {
+            return Pair(false, "New password must be at least 6 characters.")
         }
         if (localUser == null || !PasswordUtils.checkPassword(currentPassword, localUser.passwordHash)) {
             return Pair(false, "Current password is incorrect.")

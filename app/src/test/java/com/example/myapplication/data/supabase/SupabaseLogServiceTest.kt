@@ -161,4 +161,21 @@ class SupabaseLogServiceTest {
         assertFalse(formatted.contains("Headers:"))
         assertFalse(formatted.contains("https://example.supabase.co"))
     }
+
+    @Test
+    fun `formatSupabaseError translates RATE_LIMITED on lb_register cleanly`() {
+        val service = SupabaseLogService()
+        val raw = """
+            RATE_LIMITED: Too many registration attempts. Please try again later.
+            Code: P0001
+            URL: https://example.supabase.co/rest/v1/rpc/lb_register
+            Headers: {Authorization=[Bearer secret], apikey=[secret]}
+        """.trimIndent()
+
+        val formatted = service.formatSupabaseError(RuntimeException(raw), "lb_register")
+
+        assertTrue(formatted.contains("Too many requests", ignoreCase = true))
+        assertFalse(formatted.contains("Headers:"))
+        assertFalse(formatted.contains("https://example.supabase.co"))
+    }
 }

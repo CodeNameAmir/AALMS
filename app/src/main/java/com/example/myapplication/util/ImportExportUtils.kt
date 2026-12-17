@@ -16,41 +16,37 @@ object ImportExportUtils {
     val gson = GsonBuilder().setPrettyPrinting().create()
 
     fun exportToJson(context: Context, uri: Uri, logs: List<LogWithCategory>) {
-        try {
-            context.contentResolver.openOutputStream(uri)?.use { outputStream ->
-                OutputStreamWriter(outputStream).use { writer ->
-                    val externalLogs = logs.map { it.toExternal() }
-                    gson.toJson(externalLogs, writer)
-                }
+        val outputStream = context.contentResolver.openOutputStream(uri)
+            ?: throw IllegalStateException("Cannot open destination file for writing")
+        outputStream.use { stream ->
+            OutputStreamWriter(stream, Charsets.UTF_8).use { writer ->
+                val externalLogs = logs.map { it.toExternal() }
+                gson.toJson(externalLogs, writer)
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
         }
     }
 
     fun exportToCsv(context: Context, uri: Uri, logs: List<LogWithCategory>) {
-        try {
-            context.contentResolver.openOutputStream(uri)?.use { outputStream ->
-                OutputStreamWriter(outputStream).use { writer ->
-                    writer.write("id,category,tags,pinned,message,attachment,attachment_size,created_at,updated_at\n")
-                    val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-                        timeZone = TimeZone.getTimeZone("UTC")
-                    }
-                    logs.forEach { l ->
-                        val log = l.log
-                        val createdAtStr = sdf.format(Date(log.createdAt))
-                        val updatedAtStr = sdf.format(Date(log.updatedAt))
-                        val cat = (l.categoryName ?: "Uncategorized").replace("\"", "\"\"")
-                        val tagStr = l.tags.joinToString("|") { it.name }.replace("\"", "\"\"")
-                        val msg = log.message.replace("\"", "\"\"")
-                        val att = (log.attachmentName ?: "").replace("\"", "\"\"")
-                        val csvLine = "\"${log.id}\",\"$cat\",\"$tagStr\",${log.pinned.toString().uppercase()},\"$msg\",\"$att\",${log.attachmentSize ?: 0},$createdAtStr,$updatedAtStr\n"
-                        writer.write(csvLine)
-                    }
+        val outputStream = context.contentResolver.openOutputStream(uri)
+            ?: throw IllegalStateException("Cannot open destination file for writing")
+        outputStream.use { stream ->
+            OutputStreamWriter(stream, Charsets.UTF_8).use { writer ->
+                writer.write("id,category,tags,pinned,message,attachment,attachment_size,created_at,updated_at\n")
+                val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                logs.forEach { l ->
+                    val log = l.log
+                    val createdAtStr = sdf.format(Date(log.createdAt))
+                    val updatedAtStr = sdf.format(Date(log.updatedAt))
+                    val cat = (l.categoryName ?: "Uncategorized").replace("\"", "\"\"")
+                    val tagStr = l.tags.joinToString("|") { it.name }.replace("\"", "\"\"")
+                    val msg = log.message.replace("\"", "\"\"")
+                    val att = (log.attachmentName ?: "").replace("\"", "\"\"")
+                    val csvLine = "\"${log.id}\",\"$cat\",\"$tagStr\",${log.pinned.toString().uppercase()},\"$msg\",\"$att\",${log.attachmentSize ?: 0},$createdAtStr,$updatedAtStr\n"
+                    writer.write(csvLine)
                 }
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
         }
     }
 
@@ -119,10 +115,44 @@ object ImportExportUtils {
         }
     }
 
+    private fun splitCsvRecords(content: String): List<String> {
+        val rows = mutableListOf<String>()
+        val current = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < content.length) {
+            val c = content[i]
+            if (c == '"') {
+                current.append(c)
+                if (inQuotes && i + 1 < content.length && content[i + 1] == '"') {
+                    current.append('"')
+                    i++
+                } else {
+                    inQuotes = !inQuotes
+                }
+            } else if ((c == '\n' || c == '\r') && !inQuotes) {
+                if (c == '\r' && i + 1 < content.length && content[i + 1] == '\n') {
+                    i++
+                }
+                if (current.isNotEmpty()) {
+                    rows.add(current.toString())
+                    current.clear()
+                }
+            } else {
+                current.append(c)
+            }
+            i++
+        }
+        if (current.isNotEmpty()) {
+            rows.add(current.toString())
+        }
+        return rows
+    }
+
     fun importFromCsvContent(content: String): List<ExternalLogEntry>? {
         return try {
             val logs = mutableListOf<ExternalLogEntry>()
-            val lines = content.lines()
+            val lines = splitCsvRecords(content.removePrefix("\uFEFF"))
             if (lines.size > 1) {
                 val header = lines[0].lowercase()
                 val partsHeader = parseCsvLine(header)
