@@ -11,8 +11,19 @@ import com.example.myapplication.data.UserManager
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.supabase.SupabaseConnectionStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+
+sealed interface StatsUiState {
+    data object Loading : StatsUiState
+    data class Ready(
+        val totalLogs: Int,
+        val tagCounts: List<TagCount>,
+        val categoryCounts: List<CategoryCount>,
+        val dayCounts: List<DayCount>
+    ) : StatsUiState
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StatsViewModel(
@@ -33,11 +44,79 @@ class StatsViewModel(
         if (mode == DatabaseMode.SUPABASE) err else null
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    @Volatile
+    private var loadedSourceKey: Pair<String, DatabaseMode>? = null
+
+    val statsUiState: StateFlow<StatsUiState> = combine(
+        userManager.loggedInUserId,
+        userManager.databaseMode
+    ) { id, mode ->
+        if (id.isNullOrBlank()) null else (id to mode)
+    }.flatMapLatest { sourceKey ->
+        if (sourceKey == null) {
+            flowOf(StatsUiState.Loading)
+        } else {
+            val (id, _) = sourceKey
+            val combined = combine(
+                repository.getTotalLogCount(id),
+                repository.getLogCountsByTag(id),
+                repository.getLogCountsByCategory(id),
+                repository.getLogCountsByDay(id)
+            ) { total, tags, cats, days ->
+                loadedSourceKey = sourceKey
+                StatsUiState.Ready(
+                    totalLogs = total,
+                    tagCounts = tags,
+                    categoryCounts = cats,
+                    dayCounts = days
+                ) as StatsUiState
+            }
+            if (loadedSourceKey != sourceKey) {
+                combined.onStart { emit(StatsUiState.Loading) }
+            } else {
+                combined
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StatsUiState.Loading)
+
+    fun refreshStats() {
+        viewModelScope.launch {
+            val uid = _userId.value ?: return@launch
+            _isRefreshing.value = true
+            try {
+                if (databaseMode.value == DatabaseMode.SUPABASE) {
+                    if (!repository.isInternetAvailable()) {
+                        repository.reportSupabaseOffline()
+                    } else {
+                        repository.refreshSupabaseNow(uid, forceEmit = true)
+                    }
+                } else {
+                    delay(320L)
+                }
+            } finally {
+                _isRefreshing.value = false
+            }
+        }
+    }
+
     fun retrySupabaseLoad() {
         viewModelScope.launch {
-            val status = repository.testSupabaseConnection()
-            if (status is SupabaseConnectionStatus.Connected) {
-                repository.refreshSupabaseWorkspace()
+            _isRefreshing.value = true
+            try {
+                val status = repository.testSupabaseConnection()
+                if (status is SupabaseConnectionStatus.Connected) {
+                    val uid = _userId.value
+                    if (!uid.isNullOrBlank()) {
+                        repository.refreshSupabaseNow(uid, forceEmit = true)
+                    } else {
+                        repository.refreshSupabaseWorkspace()
+                    }
+                }
+            } finally {
+                _isRefreshing.value = false
             }
         }
     }
@@ -47,22 +126,6 @@ class StatsViewModel(
             repository.switchDatabaseMode(DatabaseMode.LOCAL)
         }
     }
-
-    val totalLogs: StateFlow<Int> = _userId.flatMapLatest { id ->
-        if (!id.isNullOrBlank()) repository.getTotalLogCount(id) else flowOf(0)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
-
-    val logCountsByTag: StateFlow<List<TagCount>> = _userId.flatMapLatest { id ->
-        if (!id.isNullOrBlank()) repository.getLogCountsByTag(id) else flowOf(emptyList())
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val logCountsByCategory: StateFlow<List<CategoryCount>> = _userId.flatMapLatest { id ->
-        if (!id.isNullOrBlank()) repository.getLogCountsByCategory(id) else flowOf(emptyList())
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val logCountsByDay: StateFlow<List<DayCount>> = _userId.flatMapLatest { id ->
-        if (!id.isNullOrBlank()) repository.getLogCountsByDay(id) else flowOf(emptyList())
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 }
 
 class StatsViewModelFactory(

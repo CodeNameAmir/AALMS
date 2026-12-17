@@ -39,6 +39,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,6 +68,7 @@ import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.model.LogEntry
 import com.example.myapplication.data.model.Tag
 import com.example.myapplication.service.LogServerService
+import com.example.myapplication.ui.components.LogsSkeletonList
 import com.example.myapplication.ui.theme.GeistFontFamily
 import com.example.myapplication.ui.theme.SpaceGroteskFontFamily
 import com.example.myapplication.ui.theme.SpaceMonoFontFamily
@@ -99,7 +101,8 @@ fun LogListScreen(
     val databaseMode by viewModel.databaseMode.collectAsState()
     val supabaseError by viewModel.supabaseError.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
-    val isLoadingLogs = logsUiState is LogsUiState.Loading || (isRefreshing && logs.isEmpty())
+    val isSwitchingDatabase by viewModel.isSwitchingDatabase.collectAsState()
+    val isLoadingLogs = logsUiState is LogsUiState.Loading || isSwitchingDatabase || isRefreshing
     val toastState by viewModel.toastState.collectAsState()
     val mustChangePassword by viewModel.mustChangePassword.collectAsState()
 
@@ -352,12 +355,63 @@ fun LogListScreen(
                                         text = when {
                                             isSupabaseOffline -> supabaseError ?: "Check your internet connection and try again."
                                             hasActiveFilter -> "Try clearing your search query or active filters."
-                                            else -> "Tap New Log below or pull down to refresh."
+                                            else -> "Create your first log to start tracking notes, links, and events."
                                         },
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 12.sp,
                                         textAlign = TextAlign.Center
                                     )
+                                    if (!isSupabaseOffline) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        if (hasActiveFilter) {
+                                            OutlinedButton(
+                                                onClick = { viewModel.clearFilters() },
+                                                shape = CircleShape,
+                                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                                                modifier = Modifier.testTag("empty_clear_filters_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Clear Filters",
+                                                    fontFamily = GeistFontFamily,
+                                                    fontWeight = FontWeight.Medium,
+                                                    fontSize = 13.sp
+                                                )
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = {
+                                                    editingLog = null
+                                                    showComposerOverlay = true
+                                                },
+                                                shape = CircleShape,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                                modifier = Modifier.testTag("empty_add_log_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Add,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "New Log",
+                                                    fontFamily = GeistFontFamily,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.sp
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -433,133 +487,7 @@ fun LogListScreen(
 
 @Composable
 private fun LogsLoadingState() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 20.dp)
-            .testTag("logs_loading_state"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(26.dp),
-                        strokeWidth = 2.5.dp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Text(
-                    text = "Loading logs...",
-                    fontFamily = SpaceGroteskFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 16.sp,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "Please wait while your logs are fetched from the database.",
-                    fontFamily = GeistFontFamily,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-
-        // Calm structural preview placeholders below the loading card
-        repeat(2) { index ->
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (index == 0) 0.72f else 0.42f),
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (index == 0) 0.75f else 0.45f)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .width(74.dp)
-                                    .height(22.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(56.dp)
-                                    .height(22.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .width(44.dp)
-                                .height(12.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.75f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.85f)
-                                    .height(12.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(if (index == 0) 0.58f else 0.42f)
-                                    .height(12.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+    LogsSkeletonList()
 }
 
 @Composable
@@ -786,12 +714,47 @@ private fun ObsidianFeedHeader(
                     derivedStateOf { filterScrollState.canScrollBackward }
                 }
 
-                Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = if (canScrollBackward) 10.dp else 16.dp,
+                            end = if (canScrollForward) 10.dp else 16.dp
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Leading scroll button placed cleanly beside chips (never overlapping)
+                    androidx.compose.animation.AnimatedVisibility(visible = canScrollBackward) {
+                        Surface(
+                            onClick = {
+                                filterScope.launch {
+                                    filterScrollState.animateScrollTo(
+                                        (filterScrollState.value - 220).coerceAtLeast(0)
+                                    )
+                                }
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.ChevronLeft,
+                                    contentDescription = "Scroll filters left",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(filterScrollState)
-                            .padding(horizontal = 16.dp),
+                            .weight(1f)
+                            .clipToBounds()
+                            .horizontalScroll(filterScrollState),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -940,100 +903,28 @@ private fun ObsidianFeedHeader(
                         }
                     }
 
-                    // Leading scroll fade + back hint when scrolled
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = canScrollBackward,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier.align(Alignment.CenterStart)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(52.dp)
-                                .height(36.dp)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            MaterialTheme.colorScheme.surface,
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                            Color.Transparent
-                                        )
-                                    )
-                                ),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Surface(
-                                onClick = {
-                                    filterScope.launch {
-                                        filterScrollState.animateScrollTo(
-                                            (filterScrollState.value - 240).coerceAtLeast(0)
-                                        )
-                                    }
-                                },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .padding(start = 6.dp)
-                                    .size(26.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronLeft,
-                                        contentDescription = "Scroll filters left",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
+                    // Trailing scroll button placed cleanly beside chips (never overlapping)
+                    androidx.compose.animation.AnimatedVisibility(visible = canScrollForward) {
+                        Surface(
+                            onClick = {
+                                filterScope.launch {
+                                    filterScrollState.animateScrollTo(
+                                        (filterScrollState.value + 220).coerceAtMost(filterScrollState.maxValue)
                                     )
                                 }
-                            }
-                        }
-                    }
-
-                    // Trailing scroll fade + forward chevron hint so continuation is unmistakable
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = canScrollForward,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(52.dp)
-                                .height(36.dp)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                            MaterialTheme.colorScheme.surface
-                                        )
-                                    )
-                                ),
-                            contentAlignment = Alignment.CenterEnd
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.size(28.dp)
                         ) {
-                            Surface(
-                                onClick = {
-                                    filterScope.launch {
-                                        filterScrollState.animateScrollTo(
-                                            (filterScrollState.value + 240).coerceAtMost(filterScrollState.maxValue)
-                                        )
-                                    }
-                                },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .padding(end = 6.dp)
-                                    .size(26.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = "Scroll filters right",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Scroll filters right",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }

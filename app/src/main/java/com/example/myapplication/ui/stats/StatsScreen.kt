@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,23 +24,29 @@ import androidx.compose.ui.unit.sp
 import com.example.myapplication.data.CategoryCount
 import com.example.myapplication.data.TagCount
 import com.example.myapplication.data.model.DatabaseMode
+import com.example.myapplication.ui.components.StatsSkeletonContent
 import com.example.myapplication.ui.logs.parseColor
 import com.example.myapplication.ui.logs.resolveCategoryColor
 import com.example.myapplication.ui.theme.GeistFontFamily
 import com.example.myapplication.ui.theme.SpaceGroteskFontFamily
 import com.example.myapplication.ui.theme.SpaceMonoFontFamily
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StatsScreen(
     viewModel: StatsViewModel,
     onBack: () -> Unit
 ) {
-    val totalLogs by viewModel.totalLogs.collectAsState()
-    val tagCounts by viewModel.logCountsByTag.collectAsState()
-    val categoryCounts by viewModel.logCountsByCategory.collectAsState()
-    val dayCounts by viewModel.logCountsByDay.collectAsState()
+    val statsUiState by viewModel.statsUiState.collectAsState()
+    val isRefreshing by viewModel.isRefreshing.collectAsState()
     val databaseMode by viewModel.databaseMode.collectAsState()
     val supabaseError by viewModel.supabaseError.collectAsState()
+    val isLoadingStats = statsUiState is StatsUiState.Loading || isRefreshing
+    val readyState = statsUiState as? StatsUiState.Ready
+    val totalLogs = readyState?.totalLogs ?: 0
+    val tagCounts = readyState?.tagCounts ?: emptyList()
+    val categoryCounts = readyState?.categoryCounts ?: emptyList()
+    val dayCounts = readyState?.dayCounts ?: emptyList()
 
     Column(
         modifier = Modifier
@@ -108,95 +115,106 @@ fun StatsScreen(
             }
         }
 
-        Column(
+        PullToRefreshBox(
+            isRefreshing = isRefreshing && !isLoadingStats,
+            onRefresh = { viewModel.refreshStats() },
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            if (databaseMode == DatabaseMode.SUPABASE && supabaseError != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
+            if (isLoadingStats) {
+                StatsSkeletonContent()
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.CloudOff,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                    if (databaseMode == DatabaseMode.SUPABASE && supabaseError != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Supabase Connection Error",
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                                Text(
+                                    text = supabaseError ?: "",
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    fontSize = 12.sp
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { viewModel.retrySupabaseLoad() }, shape = RoundedCornerShape(10.dp)) {
+                                        Text("Retry", fontSize = 12.sp)
+                                    }
+                                    OutlinedButton(onClick = { viewModel.switchToLocal() }, shape = RoundedCornerShape(10.dp)) {
+                                        Text("Switch to Local", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatCard("Total Logs", totalLogs.toString(), Modifier.weight(1f))
+                        StatCard("Categories", categoryCounts.size.toString(), Modifier.weight(1f))
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatCard("Active Tags", tagCounts.size.toString(), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+                        StatCard("Active Days", dayCounts.size.toString(), Modifier.weight(1f), color = MaterialTheme.colorScheme.secondary)
+                    }
+
+                    ChartCard(title = "Logs by Tag") {
+                        if (tagCounts.isEmpty()) {
                             Text(
-                                text = "Supabase Connection Error",
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                fontSize = 14.sp
+                                text = "No tagged logs yet.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp
                             )
-                        }
-                        Text(
-                            text = supabaseError ?: "",
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            fontSize = 12.sp
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { viewModel.retrySupabaseLoad() }, shape = RoundedCornerShape(10.dp)) {
-                                Text("Retry", fontSize = 12.sp)
-                            }
-                            OutlinedButton(onClick = { viewModel.switchToLocal() }, shape = RoundedCornerShape(10.dp)) {
-                                Text("Switch to Local", fontSize = 12.sp)
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                tagCounts.forEach { tc ->
+                                    TagStatRow(tc, totalLogs)
+                                }
                             }
                         }
                     }
-                }
-            }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("Total Logs", totalLogs.toString(), Modifier.weight(1f))
-                StatCard("Categories", categoryCounts.size.toString(), Modifier.weight(1f))
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("Active Tags", tagCounts.size.toString(), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
-                StatCard("Active Days", dayCounts.size.toString(), Modifier.weight(1f), color = MaterialTheme.colorScheme.secondary)
-            }
-
-            ChartCard(title = "Logs by Tag") {
-                if (tagCounts.isEmpty()) {
-                    Text(
-                        text = "No tagged logs yet.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        tagCounts.forEach { tc ->
-                            TagStatRow(tc, totalLogs)
-                        }
-                    }
-                }
-            }
-
-            ChartCard(title = "Logs by Category") {
-                if (categoryCounts.isEmpty()) {
-                    Text(
-                        text = "No categorized logs yet.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        categoryCounts.forEach { cc ->
-                            CategoryStatRow(cc, totalLogs)
+                    ChartCard(title = "Logs by Category") {
+                        if (categoryCounts.isEmpty()) {
+                            Text(
+                                text = "No categorized logs yet.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                categoryCounts.forEach { cc ->
+                                    CategoryStatRow(cc, totalLogs)
+                                }
+                            }
                         }
                     }
                 }

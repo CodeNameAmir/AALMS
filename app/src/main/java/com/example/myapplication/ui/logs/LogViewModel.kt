@@ -287,7 +287,7 @@ class LogViewModel(
                         }
                     }
                 } else if (manual) {
-                    delay(250L)
+                    delay(360L)
                 }
             } finally {
                 if (manual) _isRefreshing.value = false
