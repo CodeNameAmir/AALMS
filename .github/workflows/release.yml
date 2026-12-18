@@ -36,6 +36,7 @@ jobs:
       apk_armv7_sha256: ${{ steps.package.outputs.apk_armv7_sha256 }}
       apk_universal_sha256: ${{ steps.package.outputs.apk_universal_sha256 }}
       aab_sha256: ${{ steps.package.outputs.aab_sha256 }}
+      supabase_configured: ${{ steps.env_config.outputs.supabase_configured }}
 
     steps:
       - name: Determine and validate release version
@@ -107,13 +108,15 @@ jobs:
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
-      - name: Restore release keystore and optional environment config
+      - name: Restore release keystore and configure environment secrets
+        id: env_config
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           SUPABASE_URL_SECRET: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY_SECRET: ${{ secrets.SUPABASE_KEY }}
+          TURNSTILE_SITE_KEY_SECRET: ${{ secrets.TURNSTILE_SITE_KEY }}
         run: |
           KEYSTORE_PATH="${{ runner.temp }}/release-keystore.jks"
           printf '%s' "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_PATH"
@@ -131,11 +134,28 @@ jobs:
             exit 1
           fi
 
-          if [ -n "$SUPABASE_URL_SECRET" ] || [ -n "$SUPABASE_KEY_SECRET" ]; then
+          clean_val() {
+            printf '%s' "$1" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+          }
+
+          SUPABASE_URL_CLEAN="$(clean_val "$SUPABASE_URL_SECRET")"
+          SUPABASE_KEY_CLEAN="$(clean_val "$SUPABASE_KEY_SECRET")"
+          TURNSTILE_SITE_KEY_CLEAN="$(clean_val "$TURNSTILE_SITE_KEY_SECRET")"
+
+          if [ -n "$SUPABASE_URL_CLEAN" ] || [ -n "$SUPABASE_KEY_CLEAN" ] || [ -n "$TURNSTILE_SITE_KEY_CLEAN" ]; then
             {
-              [ -n "$SUPABASE_URL_SECRET" ] && printf 'SUPABASE_URL=%s\n' "$SUPABASE_URL_SECRET"
-              [ -n "$SUPABASE_KEY_SECRET" ] && printf 'SUPABASE_KEY=%s\n' "$SUPABASE_KEY_SECRET"
+              [ -n "$SUPABASE_URL_CLEAN" ] && printf 'SUPABASE_URL=%s\n' "$SUPABASE_URL_CLEAN"
+              [ -n "$SUPABASE_KEY_CLEAN" ] && printf 'SUPABASE_KEY=%s\n' "$SUPABASE_KEY_CLEAN"
+              [ -n "$TURNSTILE_SITE_KEY_CLEAN" ] && printf 'TURNSTILE_SITE_KEY=%s\n' "$TURNSTILE_SITE_KEY_CLEAN"
             } > .env
+          fi
+
+          if [ -n "$SUPABASE_KEY_CLEAN" ] && [[ "$SUPABASE_KEY_CLEAN" != your_* ]]; then
+            echo "supabase_configured=true" >> "$GITHUB_OUTPUT"
+            echo "Supabase configuration injected from GitHub Secrets (key value hidden)."
+          else
+            echo "supabase_configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::GitHub Secret SUPABASE_KEY is missing or still a placeholder. The built APK will only support Local SQLite. Add SUPABASE_KEY (publishable/anon key) under Repository Settings -> Secrets and variables -> Actions."
           fi
 
       - name: Build signed Release APKs (arm64-v8a, armeabi-v7a & universal)
@@ -162,6 +182,28 @@ jobs:
             -PversionName="${{ steps.version.outputs.version_name }}" \
             -PversionCode="${{ steps.version.outputs.version_code }}" \
             --no-daemon
+
+      - name: Verify BuildConfig Supabase injection (redacted)
+        env:
+          EXPECT_SUPABASE: ${{ steps.env_config.outputs.supabase_configured }}
+        run: |
+          BC_FILE="app/build/generated/source/buildConfig/release/com/example/myapplication/BuildConfig.java"
+          if [ ! -f "$BC_FILE" ]; then
+            echo "::warning::Release BuildConfig.java not found at $BC_FILE"
+            exit 0
+          fi
+          HAS_KEY=$(python3 -c "
+          import re, pathlib
+          text = pathlib.Path('$BC_FILE').read_text(encoding='utf-8')
+          m = re.search(r'SUPABASE_KEY\s*=\s*\"([^\"]*)\"', text)
+          val = m.group(1).strip() if m else ''
+          print('true' if val and not val.startswith('your_') else 'false')
+          ")
+          echo "Release BuildConfig SUPABASE_KEY configured: ${HAS_KEY}"
+          if [ "$EXPECT_SUPABASE" = "true" ] && [ "$HAS_KEY" != "true" ]; then
+            echo "::error::SUPABASE_KEY secret was provided, but it was not injected into Release BuildConfig.java."
+            exit 1
+          fi
 
       - name: Verify signatures, rename assets, and compute SHA-256
         id: package
@@ -278,6 +320,7 @@ jobs:
           APK_ARMV7_SHA256: ${{ needs.build.outputs.apk_armv7_sha256 }}
           APK_UNIVERSAL_SHA256: ${{ needs.build.outputs.apk_universal_sha256 }}
           AAB_SHA256: ${{ needs.build.outputs.aab_sha256 }}
+          SUPABASE_CONFIGURED: ${{ needs.build.outputs.supabase_configured }}
         run: |
           NOTES_FILE="$(mktemp)"
           trap 'rm -f "$NOTES_FILE"' EXIT
@@ -291,10 +334,16 @@ jobs:
             printf '## Release %s\n\n' "$RELEASE_TAG" > "$NOTES_FILE"
           fi
 
+          SUPABASE_STATUS="Not configured (Local SQLite only — set \`SUPABASE_KEY\` GitHub Secret)"
+          if [ "$SUPABASE_CONFIGURED" = "true" ]; then
+            SUPABASE_STATUS="Configured"
+          fi
+
           {
             printf '### Downloads & Verification\n'
             printf -- '- **Version Name:** `%s`\n' "${VERSION_NAME}"
-            printf -- '- **Version Code:** `%s`\n\n' "${VERSION_CODE}"
+            printf -- '- **Version Code:** `%s`\n' "${VERSION_CODE}"
+            printf -- '- **Supabase Cloud:** %s\n\n' "${SUPABASE_STATUS}"
             printf '| Asset | Target / Purpose | SHA-256 |\n'
             printf '| --- | --- | --- |\n'
             printf '| `%s` | **Recommended** — Modern 64-bit Android phones (`arm64-v8a`) | `%s` |\n' "${APK_ARM64_FILENAME}" "${APK_ARM64_SHA256}"

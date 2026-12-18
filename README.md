@@ -98,7 +98,8 @@ In your GitHub repository, go to **Settings → Secrets and variables → Action
 | `ANDROID_KEY_ALIAS` | Key alias (e.g., `aalms_release`) | Yes |
 | `ANDROID_KEY_PASSWORD` | Key password | Yes |
 | `SUPABASE_URL` | Supabase project URL (defaults to `.env.example` if omitted) | Optional |
-| `SUPABASE_KEY` | Supabase publishable/anon key | Optional |
+| `SUPABASE_KEY` | Supabase publishable/anon key (required for Supabase Cloud; AI Studio Secrets are not pushed to GitHub) | Required for Cloud |
+| `TURNSTILE_SITE_KEY` | Cloudflare Turnstile public site key (defaults to `.env.example` if omitted) | Optional |
 
 ### 3. Publish a Release
 
