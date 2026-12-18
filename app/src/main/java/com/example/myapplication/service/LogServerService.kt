@@ -235,6 +235,14 @@ data class SuccessResponse(val success: Boolean)
 data class ConfigResponse(val postgres_connected: Boolean)
 
 @Serializable
+data class WebSignupResponse(
+    val ok: Boolean,
+    val auto_logged_in: Boolean = false,
+    val username: String? = null,
+    val message: String? = null
+)
+
+@Serializable
 data class LogMutationResponse(
     val success: Boolean,
     val log: LogApiResponse? = null
@@ -743,6 +751,14 @@ class LogServerService : Service() {
                                 try {
                                     val params = call.receive<Map<String, String>>()
                                     val dbType = params["db_type"]?.trim()?.lowercase() ?: "postgres"
+                                    if (dbType != "local" && dbType != "sqlite") {
+                                        call.respond(
+                                            HttpStatusCode.Forbidden,
+                                            ErrorResponse("Supabase sign up is only available inside the Android app.")
+                                        )
+                                        return@post
+                                    }
+
                                     val username = params["username"]?.trim() ?: ""
                                     val password = params["password"] ?: ""
                                     if (username.length < 2 || username.length > 64) {
@@ -757,26 +773,6 @@ class LogServerService : Service() {
                                             HttpStatusCode.BadRequest,
                                             ErrorResponse("Password must be between 6 and 128 characters")
                                         )
-                                        return@post
-                                    }
-
-                                    if (dbType != "local" && dbType != "sqlite") {
-                                        if (!SupabaseManager.isConfigured()) {
-                                            call.respond(
-                                                HttpStatusCode.ServiceUnavailable,
-                                                ErrorResponse("Supabase Postgres is not configured.")
-                                            )
-                                            return@post
-                                        }
-                                        when (val reg = repository.supabaseLogService.register(username, password)) {
-                                            is com.example.myapplication.data.supabase.SupabaseRegisterResult.Success -> {
-                                                call.respond(HttpStatusCode.Created, SuccessResponse(true))
-                                            }
-                                            is com.example.myapplication.data.supabase.SupabaseRegisterResult.Failure -> {
-                                                val status = if (reg.isConflict) HttpStatusCode.Conflict else HttpStatusCode.BadRequest
-                                                call.respond(status, ErrorResponse(reg.message))
-                                            }
-                                        }
                                         return@post
                                     }
 
@@ -801,7 +797,23 @@ class LogServerService : Service() {
                                     )
                                     logDao.insertUser(newUser)
                                     seedLocalDefaultsIfEmpty(newUser.id)
-                                    call.respond(HttpStatusCode.Created, SuccessResponse(true))
+                                    call.sessions.set(
+                                        WebSession(
+                                            userId = newUser.id,
+                                            databaseMode = DatabaseMode.LOCAL.name,
+                                            username = newUser.username,
+                                            localUserId = newUser.id
+                                        )
+                                    )
+                                    call.respond(
+                                        HttpStatusCode.Created,
+                                        WebSignupResponse(
+                                            ok = true,
+                                            auto_logged_in = true,
+                                            username = newUser.username,
+                                            message = "Account created and signed in."
+                                        )
+                                    )
                                 } catch (e: Exception) {
                                     call.respond(
                                         HttpStatusCode.InternalServerError,

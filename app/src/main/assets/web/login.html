@@ -253,8 +253,8 @@
     .note {
       margin-top: 16px;
       text-align: center;
-      font-size: 0.76rem;
-      color: var(--text-dim);
+      font-size: 0.78rem;
+      color: var(--text-muted);
       line-height: 1.5;
     }
 
@@ -446,9 +446,9 @@
           <rect x="24.5" y="33.8" width="12.2" height="2" rx="1" fill="var(--logo-bar)"/>
           <path d="M25.6 37.4H32.4A1.1 1.1 0 0 1 33.5 38.5A1.1 1.1 0 0 1 32.4 39.6H25.6L24.5 38.5Z" fill="var(--logo-tag)"/>
         </svg>
-        <h1 data-i18n="title">Sign in to Logbook</h1>
+        <h1 id="cardTitle" data-i18n="title">Sign in to Logbook</h1>
       </div>
-      <p class="subtitle" data-i18n="subtitle">Access your private Supabase-backed log workspace.</p>
+      <p class="subtitle" id="cardSubtitle" data-i18n="subtitle">Access your private Supabase-backed log workspace.</p>
 
       <div class="db-tabs">
         <button type="button" class="db-tab active" id="tabPg" onclick="setDbType('postgres')" data-i18n="dbPostgres">Supabase Postgres</button>
@@ -460,7 +460,7 @@
 
       <form id="loginForm" autocomplete="on">
         <div class="field">
-          <label for="username" data-i18n="username">Username</label>
+          <label for="username" id="usernameLabel" data-i18n="usernameOrEmail">Username or Email</label>
           <div class="input-wrap">
             <input type="text" id="username" name="username" required autocomplete="username" autofocus>
           </div>
@@ -517,17 +517,21 @@
       en: {
         brand: 'Logbook',
         title: 'Sign in to Logbook',
+        titleSignUp: 'Create Account',
         subtitle: 'Access your private Supabase-backed log workspace.',
+        subtitleLocal: 'Access your offline SQLite log workspace.',
+        subtitleLocalSignUp: 'Create an offline local SQLite workspace account.',
         username: 'Username',
+        usernameOrEmail: 'Username or Email',
         password: 'Password',
         signin: 'Sign In',
         signingIn: 'Signing in…',
         signup: 'Create Account',
         signingUp: 'Creating account…',
-        accountCreated: 'Account created! You can now sign in.',
+        accountCreated: 'Account created and signed in.',
         passwordHint: 'Use at least 6 characters',
         passwordTooShort: 'Password must be between 6 and 128 characters.',
-        note: 'Public registration is open for both Local SQLite and Supabase Cloud.',
+        pgSignupInAppOnly: 'To create a Supabase account or verify your email, please sign up inside the Android app.',
         pgNotConfigured: 'Supabase Postgres is not configured (set SUPABASE_KEY in Secrets).',
         needAccount: "Don't have an account?",
         haveAccount: 'Already have an account?',
@@ -547,17 +551,21 @@
       fa: {
         brand: 'دفترچه لاگ',
         title: 'ورود به دفترچه لاگ',
-        subtitle: 'به فضای کاری خصوصی خود با ذخیره‌سازی اشتراکی وارد شوید.',
+        titleSignUp: 'ساخت حساب کاربری',
+        subtitle: 'به فضای کاری خصوصی خود با ذخیره‌سازی ابری وارد شوید.',
+        subtitleLocal: 'به فضای کاری آفلاین SQLite خود وارد شوید.',
+        subtitleLocalSignUp: 'یک حساب کاربری آفلاین در دیتابیس لوکال بسازید.',
         username: 'نام کاربری',
+        usernameOrEmail: 'نام کاربری یا ایمیل',
         password: 'رمز عبور',
         signin: 'ورود',
         signingIn: 'در حال ورود…',
         signup: 'ساخت حساب کاربری',
         signingUp: 'در حال ساخت حساب…',
-        accountCreated: 'حساب ساخته شد! اکنون می‌توانید وارد شوید.',
+        accountCreated: 'حساب ساخته شد و با موفقیت وارد شدید.',
         passwordHint: 'حداقل ۶ کاراکتر وارد کنید',
         passwordTooShort: 'رمز عبور باید بین ۶ تا ۱۲۸ کاراکتر باشد.',
-        note: 'ثبت‌نام عمومی برای هر دو حالت لوکال و ابری Supabase فعال است.',
+        pgSignupInAppOnly: 'برای ثبت‌نام حساب Supabase یا تایید ایمیل، باید از داخل برنامه اندروید اقدام کنید.',
         pgNotConfigured: 'اتصال Supabase تنظیم نشده است (مقدار SUPABASE_KEY را بررسی کنید).',
         needAccount: 'حساب کاربری ندارید؟',
         haveAccount: 'قبلاً حساب ساخته‌اید؟',
@@ -600,7 +608,7 @@
     let pgConnected = false;
 
     function canRegisterInCurrentMode() {
-      return dbType === 'local' || pgConnected;
+      return dbType === 'local';
     }
 
     function updateAuthUI() {
@@ -609,11 +617,17 @@
       const canSignUp = canRegisterInCurrentMode();
       if (!canSignUp) authMode = 'signin';
 
+      document.getElementById('cardTitle').textContent = authMode === 'signup' ? t.titleSignUp : t.title;
+      document.getElementById('cardSubtitle').textContent = isLocal
+        ? (authMode === 'signup' ? t.subtitleLocalSignUp : t.subtitleLocal)
+        : t.subtitle;
+      document.getElementById('usernameLabel').textContent = isLocal ? t.username : t.usernameOrEmail;
+
       document.getElementById('localAuthSwitch').style.display = canSignUp ? 'block' : 'none';
       const noteEl = document.getElementById('cloudNote');
-      if (!isLocal && !pgConnected) {
+      if (!isLocal) {
         noteEl.style.display = 'block';
-        noteEl.textContent = t.pgNotConfigured;
+        noteEl.textContent = pgConnected ? t.pgSignupInAppOnly : t.pgNotConfigured;
       } else {
         noteEl.style.display = 'none';
       }
@@ -758,7 +772,7 @@
         if (!res.ok) {
           throw new Error(data.error || 'Request failed');
         }
-        if (authMode === 'signup') {
+        if (authMode === 'signup' && !data.auto_logged_in) {
           authMode = 'signin';
           updateAuthUI();
           okBox.textContent = t.accountCreated;

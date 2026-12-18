@@ -13,6 +13,9 @@ import com.example.myapplication.data.model.User
 import com.example.myapplication.data.supabase.SupabaseLogService
 import com.example.myapplication.data.supabase.SupabaseLoginResult
 import com.example.myapplication.data.supabase.SupabaseManager
+import com.example.myapplication.data.supabase.SupabaseResendOtpResult
+import com.example.myapplication.data.supabase.SupabaseSignupResult
+import com.example.myapplication.data.supabase.SupabaseVerifyEmailResult
 import com.example.myapplication.util.NetworkUtils
 import com.example.myapplication.util.PasswordUtils
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +33,12 @@ import java.util.TimeZone
 import java.util.UUID
 
 private val Context.dataStore by preferencesDataStore(name = "user_prefs")
+
+sealed class UserLoginOutcome {
+    data object Success : UserLoginOutcome()
+    data class EmailNotVerified(val message: String, val prefillEmail: String?) : UserLoginOutcome()
+    data class Failure(val message: String) : UserLoginOutcome()
+}
 
 @Serializable
 data class LocalApiToken(
@@ -295,17 +304,24 @@ class UserManager(
     }
 
     suspend fun login(username: String, passwordPlain: String): Pair<Boolean, String?> {
+        return when (val outcome = loginWithResult(username, passwordPlain)) {
+            is UserLoginOutcome.Success -> Pair(true, null)
+            is UserLoginOutcome.EmailNotVerified -> Pair(false, outcome.message)
+            is UserLoginOutcome.Failure -> Pair(false, outcome.message)
+        }
+    }
+
+    suspend fun loginWithResult(username: String, passwordPlain: String): UserLoginOutcome {
         return try {
             val cleanUsername = username.trim()
             if (cleanUsername.isBlank() || passwordPlain.isBlank()) {
-                return Pair(false, "Username and password are required")
+                return UserLoginOutcome.Failure("Username or email and password are required.")
             }
 
             val mode = databaseMode.first()
             if (mode == DatabaseMode.SUPABASE) {
                 if (!SupabaseManager.isConfigured()) {
-                    return Pair(
-                        false,
+                    return UserLoginOutcome.Failure(
                         "Supabase is not configured. Set SUPABASE_KEY in Secrets panel or switch to Local SQLite."
                     )
                 }
@@ -331,9 +347,18 @@ class UserManager(
                             supabaseToken = result.sessionToken,
                             mode = DatabaseMode.SUPABASE
                         )
-                        Pair(true, null)
+                        UserLoginOutcome.Success
                     }
-                    is SupabaseLoginResult.Failure -> Pair(false, result.message)
+                    is SupabaseLoginResult.Failure -> {
+                        if (result.isEmailNotVerified) {
+                            UserLoginOutcome.EmailNotVerified(
+                                message = result.message,
+                                prefillEmail = cleanUsername.takeIf { it.contains("@") }
+                            )
+                        } else {
+                            UserLoginOutcome.Failure(result.message)
+                        }
+                    }
                 }
             }
 
@@ -352,14 +377,66 @@ class UserManager(
                     mustChangePassword = user.mustChangePassword,
                     mode = DatabaseMode.LOCAL
                 )
-                Pair(true, null)
+                UserLoginOutcome.Success
             } else {
-                Pair(false, "Invalid username or password")
+                UserLoginOutcome.Failure("Invalid username or password")
             }
         } catch (e: Exception) {
             android.util.Log.e("UserManager", "Login failed", e)
-            Pair(false, e.localizedMessage ?: "Login failed")
+            UserLoginOutcome.Failure(e.localizedMessage ?: "Login failed")
         }
+    }
+
+    suspend fun signupSupabase(
+        email: String,
+        username: String,
+        passwordPlain: String,
+        turnstileToken: String
+    ): SupabaseSignupResult {
+        if (!SupabaseManager.isConfigured()) {
+            return SupabaseSignupResult.Failure(
+                "Supabase is not configured. Set SUPABASE_KEY in Secrets panel or switch to Local SQLite."
+            )
+        }
+        if (!isInternetAvailable()) {
+            return SupabaseSignupResult.Failure("No internet connection. Cannot reach Supabase server.")
+        }
+        return supabaseLogService.signupWithTurnstile(
+            email = email,
+            username = username,
+            passwordPlain = passwordPlain,
+            turnstileToken = turnstileToken
+        )
+    }
+
+    suspend fun verifySupabaseEmail(
+        email: String,
+        code: String
+    ): SupabaseVerifyEmailResult {
+        if (!SupabaseManager.isConfigured()) {
+            return SupabaseVerifyEmailResult.Failure(
+                "Supabase is not configured. Set SUPABASE_KEY in Secrets panel or switch to Local SQLite."
+            )
+        }
+        if (!isInternetAvailable()) {
+            return SupabaseVerifyEmailResult.Failure("No internet connection. Cannot reach Supabase server.")
+        }
+        return supabaseLogService.verifyEmailOtp(email = email, code = code)
+    }
+
+    suspend fun resendSupabaseOtp(
+        email: String,
+        turnstileToken: String
+    ): SupabaseResendOtpResult {
+        if (!SupabaseManager.isConfigured()) {
+            return SupabaseResendOtpResult.Failure(
+                "Supabase is not configured. Set SUPABASE_KEY in Secrets panel or switch to Local SQLite."
+            )
+        }
+        if (!isInternetAvailable()) {
+            return SupabaseResendOtpResult.Failure("No internet connection. Cannot reach Supabase server.")
+        }
+        return supabaseLogService.resendVerificationOtp(email = email, turnstileToken = turnstileToken)
     }
 
     suspend fun register(username: String, passwordPlain: String): Pair<Boolean, String?> {
@@ -401,6 +478,12 @@ class UserManager(
             )
             logDao.insertUser(newUser)
             seedLocalDefaultsIfEmpty(newUser.id)
+            saveSession(
+                userId = newUser.id,
+                username = newUser.username,
+                mustChangePassword = false,
+                mode = DatabaseMode.LOCAL
+            )
             Pair(true, null)
         } catch (e: Exception) {
             android.util.Log.e("UserManager", "Registration failed", e)

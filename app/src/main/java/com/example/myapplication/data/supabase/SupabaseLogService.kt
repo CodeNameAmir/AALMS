@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -41,7 +42,10 @@ import java.util.UUID
 
 sealed class SupabaseLoginResult {
     data class Success(val user: User, val sessionToken: String) : SupabaseLoginResult()
-    data class Failure(val message: String) : SupabaseLoginResult()
+    data class Failure(
+        val message: String,
+        val isEmailNotVerified: Boolean = false
+    ) : SupabaseLoginResult()
 }
 
 sealed class SupabaseRegisterResult {
@@ -191,8 +195,16 @@ data class LbApiTokenDto(
     @SerialName("raw_token") val rawToken: String? = null
 )
 
-class SupabaseLogService {
+class SupabaseLogService(
+    private val httpTransport: SupabaseHttpTransport = KtorSupabaseHttpTransport(),
+    private val configProvider: SupabaseConfigProvider = BuildConfigSupabaseConfigProvider
+) {
     private val tag = "SupabaseLogService"
+    private val authJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
     private val refreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
     private val workspaceMutex = Mutex()
 
@@ -377,6 +389,12 @@ class SupabaseLogService {
         }
 
         return when {
+            raw.contains("EMAIL_NOT_VERIFIED", ignoreCase = true) -> {
+                val detail = firstSection.substringAfter("EMAIL_NOT_VERIFIED", "").trimStart(':', ' ').trim()
+                detail.ifBlank {
+                    "Your email address is not verified yet. Please verify your email before signing in."
+                }
+            }
             raw.contains("Invalid username or password", ignoreCase = true) ->
                 "Invalid username or password."
             raw.contains("already exists", ignoreCase = true) || raw.contains("23505") ->
@@ -453,39 +471,352 @@ class SupabaseLogService {
 
     // --- Auth & Session RPCs ---
 
+    private fun rpcAuthHeaders(anonKey: String): Map<String, String> = mapOf(
+        "apikey" to anonKey,
+        "Authorization" to "Bearer $anonKey",
+        "Content-Type" to "application/json",
+        "Accept" to "application/json"
+    )
+
+    private fun edgeFunctionHeaders(anonKey: String): Map<String, String> = mapOf(
+        "apikey" to anonKey,
+        "Content-Type" to "application/json"
+    )
+
+    private fun extractPostgrestErrorMessage(body: String): String {
+        val parsed = try {
+            authJson.decodeFromString<PostgrestErrorDto>(body)
+        } catch (_: Exception) {
+            null
+        }
+        val msg = parsed?.message?.trim()?.takeIf { it.isNotBlank() }
+        if (msg != null) return msg
+        return listOfNotNull(parsed?.details, parsed?.hint, parsed?.code)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .ifBlank { body.trim() }
+    }
+
+    private fun isValidEmailSyntax(email: String): Boolean {
+        return email.matches(Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"))
+    }
+
+    private fun mapPublicAuthErrorMessage(code: String?, serverMessage: String?, serverError: String?): String {
+        val cleanServerMsg = serverMessage?.trim()?.takeIf { it.isNotBlank() }
+            ?: serverError?.trim()?.takeIf { it.isNotBlank() }
+        if (cleanServerMsg != null) return cleanServerMsg
+        return when (code?.uppercase(Locale.US)) {
+            "CAPTCHA_FAILED" -> "Security check failed. Please complete the Turnstile challenge again."
+            "EMAIL_TAKEN" -> "An account with this email already exists."
+            "USERNAME_TAKEN" -> "This username is already taken. Please choose another."
+            "EMAIL_PENDING_VERIFICATION" -> "This email already has a pending verification. Enter your verification code or resend a new one."
+            "EMAIL_DELIVERY_FAILED" -> "Account created, but we could not send the verification email. Please try resending the code."
+            "INVALID_USERNAME" -> "Please enter a valid username (2–64 characters)."
+            "INVALID_EMAIL" -> "Please enter a valid email address."
+            "INVALID_PASSWORD" -> "Password must be between 6 and 128 characters."
+            "OTP_COOLDOWN" -> "Please wait before requesting another verification code."
+            "RATE_LIMITED" -> "Too many requests. Please try again later."
+            else -> "Authentication request failed. Please try again."
+        }
+    }
+
     suspend fun login(username: String, passwordPlain: String): SupabaseLoginResult {
-        val client = SupabaseManager.getClient()
-            ?: return SupabaseLoginResult.Failure("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+        if (!configProvider.isConfigured()) {
+            return SupabaseLoginResult.Failure("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+        }
         if (networkAvailabilityProvider?.invoke() == false) {
             return SupabaseLoginResult.Failure("No internet connection. Cannot reach Supabase server.")
         }
         val cleanUsername = username.trim()
         if (cleanUsername.isBlank() || passwordPlain.isBlank()) {
-            return SupabaseLoginResult.Failure("Username and password are required.")
+            return SupabaseLoginResult.Failure("Username or email and password are required.")
         }
         return try {
-            val response = client.postgrest.rpc(
-                function = "lb_login",
-                parameters = buildJsonObject {
-                    put("p_username", cleanUsername)
-                    put("p_password", passwordPlain)
-                }
-            ).decodeAs<LbLoginResponse>()
+            val baseUrl = configProvider.supabaseUrl().trimEnd('/')
+            val anonKey = configProvider.anonKey()
+            val payload = buildJsonObject {
+                put("p_username", cleanUsername)
+                put("p_password", passwordPlain)
+            }.toString()
 
-            setSessionToken(response.token)
-            SupabaseLoginResult.Success(
-                user = User(
-                    id = response.user.id,
-                    username = response.user.username,
-                    passwordHash = "",
-                    createdAt = System.currentTimeMillis(),
-                    mustChangePassword = response.user.mustChangePassword
-                ),
-                sessionToken = response.token
+            val httpResponse = httpTransport.postJson(
+                url = "$baseUrl/rest/v1/rpc/lb_login",
+                headers = rpcAuthHeaders(anonKey),
+                jsonBody = payload
             )
+
+            if (httpResponse.statusCode in 200..299) {
+                val response = authJson.decodeFromString<LbLoginResponse>(httpResponse.body)
+                setSessionToken(response.token)
+                SupabaseLoginResult.Success(
+                    user = User(
+                        id = response.user.id,
+                        username = response.user.username,
+                        passwordHash = "",
+                        createdAt = System.currentTimeMillis(),
+                        mustChangePassword = response.user.mustChangePassword
+                    ),
+                    sessionToken = response.token
+                )
+            } else {
+                val errorText = extractPostgrestErrorMessage(httpResponse.body)
+                if (errorText.contains("EMAIL_NOT_VERIFIED", ignoreCase = true)) {
+                    val detail = errorText
+                        .substringAfter("EMAIL_NOT_VERIFIED", "")
+                        .trimStart(':', ' ')
+                        .trim()
+                    val cleanMsg = detail.ifBlank {
+                        "Your email address is not verified yet. Please verify your email to sign in."
+                    }
+                    SupabaseLoginResult.Failure(
+                        message = cleanMsg,
+                        isEmailNotVerified = true
+                    )
+                } else {
+                    SupabaseLoginResult.Failure(
+                        message = formatSupabaseError(RuntimeException(errorText), "lb_login"),
+                        isEmailNotVerified = false
+                    )
+                }
+            }
         } catch (e: Exception) {
-            Log.e(tag, "lb_login failed", e)
-            SupabaseLoginResult.Failure(formatSupabaseError(e, "lb_login"))
+            safeLogError(tag, "lb_login failed", e)
+            val raw = e.localizedMessage ?: e.message ?: ""
+            val isUnverified = raw.contains("EMAIL_NOT_VERIFIED", ignoreCase = true)
+            SupabaseLoginResult.Failure(
+                message = formatSupabaseError(e, "lb_login"),
+                isEmailNotVerified = isUnverified
+            )
+        }
+    }
+
+    suspend fun signupWithTurnstile(
+        email: String,
+        username: String,
+        passwordPlain: String,
+        turnstileToken: String
+    ): SupabaseSignupResult {
+        if (!configProvider.isConfigured()) {
+            return SupabaseSignupResult.Failure("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+        }
+        if (networkAvailabilityProvider?.invoke() == false) {
+            return SupabaseSignupResult.Failure("No internet connection. Cannot reach Supabase server.")
+        }
+        val cleanEmail = email.trim()
+        val cleanUsername = username.trim()
+        val cleanToken = turnstileToken.trim()
+        if (!isValidEmailSyntax(cleanEmail)) {
+            return SupabaseSignupResult.Failure("Please enter a valid email address.", code = "INVALID_EMAIL")
+        }
+        if (cleanUsername.length < 2 || cleanUsername.length > 64) {
+            return SupabaseSignupResult.Failure("Username must be between 2 and 64 characters.", code = "INVALID_USERNAME")
+        }
+        if (passwordPlain.length < 6 || passwordPlain.length > 128) {
+            return SupabaseSignupResult.Failure("Password must be between 6 and 128 characters.", code = "INVALID_PASSWORD")
+        }
+        if (cleanToken.isBlank()) {
+            return SupabaseSignupResult.Failure("Please complete the security check before submitting.", code = "CAPTCHA_FAILED")
+        }
+
+        return try {
+            val baseUrl = configProvider.supabaseUrl().trimEnd('/')
+            val anonKey = configProvider.anonKey()
+            val payload = buildJsonObject {
+                put("action", "signup")
+                put("username", cleanUsername)
+                put("email", cleanEmail)
+                put("password", passwordPlain)
+                put("turnstile_token", cleanToken)
+            }.toString()
+
+            val httpResponse = httpTransport.postJson(
+                url = "$baseUrl/functions/v1/public-auth",
+                headers = edgeFunctionHeaders(anonKey),
+                jsonBody = payload
+            )
+
+            val dto = try {
+                authJson.decodeFromString<PublicAuthResponseDto>(httpResponse.body)
+            } catch (_: Exception) {
+                null
+            }
+            val code = dto?.code?.trim()?.takeIf { it.isNotBlank() }
+
+            when {
+                httpResponse.statusCode in 200..299 && (dto?.ok == true || dto?.verificationPending == true) -> {
+                    SupabaseSignupResult.VerificationPending(
+                        email = dto.email?.trim()?.takeIf { it.isNotBlank() } ?: cleanEmail,
+                        username = dto.username?.trim()?.takeIf { it.isNotBlank() } ?: cleanUsername,
+                        message = dto.message?.trim()?.takeIf { it.isNotBlank() }
+                            ?: "Verification code sent to $cleanEmail.",
+                        isDeliveryFailure = false,
+                        code = code
+                    )
+                }
+                (httpResponse.statusCode == 409 && code.equals("EMAIL_PENDING_VERIFICATION", ignoreCase = true)) ||
+                    (httpResponse.statusCode == 409 && dto?.verificationPending == true) -> {
+                    SupabaseSignupResult.VerificationPending(
+                        email = dto?.email?.trim()?.takeIf { it.isNotBlank() } ?: cleanEmail,
+                        username = dto?.username?.trim()?.takeIf { it.isNotBlank() } ?: cleanUsername,
+                        message = mapPublicAuthErrorMessage(code, dto?.message, dto?.error),
+                        isDeliveryFailure = false,
+                        code = code ?: "EMAIL_PENDING_VERIFICATION"
+                    )
+                }
+                (httpResponse.statusCode == 502 && code.equals("EMAIL_DELIVERY_FAILED", ignoreCase = true)) ||
+                    (httpResponse.statusCode == 502 && dto?.verificationPending == true) -> {
+                    SupabaseSignupResult.VerificationPending(
+                        email = dto?.email?.trim()?.takeIf { it.isNotBlank() } ?: cleanEmail,
+                        username = dto?.username?.trim()?.takeIf { it.isNotBlank() } ?: cleanUsername,
+                        message = mapPublicAuthErrorMessage(code, dto?.message, dto?.error),
+                        isDeliveryFailure = true,
+                        code = code ?: "EMAIL_DELIVERY_FAILED"
+                    )
+                }
+                else -> {
+                    val message = if (dto != null) {
+                        mapPublicAuthErrorMessage(code, dto.message, dto.error)
+                    } else {
+                        formatSupabaseError(RuntimeException(httpResponse.body), "public-auth")
+                    }
+                    SupabaseSignupResult.Failure(message = message, code = code)
+                }
+            }
+        } catch (e: Exception) {
+            safeLogError(tag, "public-auth signup failed", e)
+            SupabaseSignupResult.Failure(formatSupabaseError(e, "public-auth"))
+        }
+    }
+
+    suspend fun verifyEmailOtp(email: String, code: String): SupabaseVerifyEmailResult {
+        if (!configProvider.isConfigured()) {
+            return SupabaseVerifyEmailResult.Failure("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+        }
+        if (networkAvailabilityProvider?.invoke() == false) {
+            return SupabaseVerifyEmailResult.Failure("No internet connection. Cannot reach Supabase server.")
+        }
+        val cleanEmail = email.trim()
+        val cleanCode = code.trim()
+        if (!isValidEmailSyntax(cleanEmail)) {
+            return SupabaseVerifyEmailResult.Failure("Please enter a valid email address.")
+        }
+        if (cleanCode.length != 6 || !cleanCode.all { it.isDigit() }) {
+            return SupabaseVerifyEmailResult.Failure("Please enter the 6-digit verification code.")
+        }
+
+        return try {
+            val baseUrl = configProvider.supabaseUrl().trimEnd('/')
+            val anonKey = configProvider.anonKey()
+            val payload = buildJsonObject {
+                put("p_email", cleanEmail)
+                put("p_code", cleanCode)
+            }.toString()
+
+            val httpResponse = httpTransport.postJson(
+                url = "$baseUrl/rest/v1/rpc/lb_verify_email",
+                headers = rpcAuthHeaders(anonKey),
+                jsonBody = payload
+            )
+
+            if (httpResponse.statusCode in 200..299) {
+                val dto = authJson.decodeFromString<LbVerifyEmailResponseDto>(httpResponse.body)
+                if (dto.ok) {
+                    SupabaseVerifyEmailResult.Success(
+                        message = dto.message?.trim()?.takeIf { it.isNotBlank() }
+                            ?: "Email verified! You can now sign in."
+                    )
+                } else {
+                    val failureCode = dto.code?.trim()?.takeIf { it.isNotBlank() }
+                    val fallback = when (failureCode?.uppercase(Locale.US)) {
+                        "INVALID_OTP" -> "Invalid verification code. Please check the 6-digit code and try again."
+                        "OTP_EXPIRED" -> "Verification code has expired. Please request a new code."
+                        "OTP_LOCKED" -> "Too many incorrect attempts. Please request a new verification code."
+                        else -> "Verification failed. Please check your code and try again."
+                    }
+                    SupabaseVerifyEmailResult.Failure(
+                        message = dto.message?.trim()?.takeIf { it.isNotBlank() } ?: fallback,
+                        code = failureCode
+                    )
+                }
+            } else {
+                val errorText = extractPostgrestErrorMessage(httpResponse.body)
+                if (errorText.contains("RATE_LIMITED", ignoreCase = true)) {
+                    SupabaseVerifyEmailResult.Failure(
+                        message = "Too many verification attempts. Please try again later.",
+                        code = "RATE_LIMITED"
+                    )
+                } else {
+                    SupabaseVerifyEmailResult.Failure(
+                        message = formatSupabaseError(RuntimeException(errorText), "lb_verify_email")
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            safeLogError(tag, "lb_verify_email failed", e)
+            val raw = e.localizedMessage ?: e.message ?: ""
+            val codeTag = if (raw.contains("RATE_LIMITED", ignoreCase = true)) "RATE_LIMITED" else null
+            SupabaseVerifyEmailResult.Failure(
+                message = formatSupabaseError(e, "lb_verify_email"),
+                code = codeTag
+            )
+        }
+    }
+
+    suspend fun resendVerificationOtp(email: String, turnstileToken: String): SupabaseResendOtpResult {
+        if (!configProvider.isConfigured()) {
+            return SupabaseResendOtpResult.Failure("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+        }
+        if (networkAvailabilityProvider?.invoke() == false) {
+            return SupabaseResendOtpResult.Failure("No internet connection. Cannot reach Supabase server.")
+        }
+        val cleanEmail = email.trim()
+        val cleanToken = turnstileToken.trim()
+        if (!isValidEmailSyntax(cleanEmail)) {
+            return SupabaseResendOtpResult.Failure("Please enter a valid email address.", code = "INVALID_EMAIL")
+        }
+        if (cleanToken.isBlank()) {
+            return SupabaseResendOtpResult.Failure("Please complete the security check before resending.", code = "CAPTCHA_FAILED")
+        }
+
+        return try {
+            val baseUrl = configProvider.supabaseUrl().trimEnd('/')
+            val anonKey = configProvider.anonKey()
+            val payload = buildJsonObject {
+                put("action", "resend_otp")
+                put("email", cleanEmail)
+                put("turnstile_token", cleanToken)
+            }.toString()
+
+            val httpResponse = httpTransport.postJson(
+                url = "$baseUrl/functions/v1/public-auth",
+                headers = edgeFunctionHeaders(anonKey),
+                jsonBody = payload
+            )
+
+            val dto = try {
+                authJson.decodeFromString<PublicAuthResponseDto>(httpResponse.body)
+            } catch (_: Exception) {
+                null
+            }
+            val code = dto?.code?.trim()?.takeIf { it.isNotBlank() }
+
+            if (httpResponse.statusCode in 200..299 && dto?.ok != false) {
+                SupabaseResendOtpResult.Success(
+                    message = dto?.message?.trim()?.takeIf { it.isNotBlank() }
+                        ?: "If an unverified account exists for this email, a new verification code has been sent."
+                )
+            } else {
+                val message = if (dto != null) {
+                    mapPublicAuthErrorMessage(code, dto.message, dto.error)
+                } else {
+                    formatSupabaseError(RuntimeException(httpResponse.body), "public-auth")
+                }
+                SupabaseResendOtpResult.Failure(message = message, code = code)
+            }
+        } catch (e: Exception) {
+            safeLogError(tag, "public-auth resend_otp failed", e)
+            SupabaseResendOtpResult.Failure(formatSupabaseError(e, "public-auth"))
         }
     }
 

@@ -27,6 +27,7 @@ android {
         versionName = ciVersionName ?: "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "TURNSTILE_BASE_URL", "\"https://localhost/\"")
     }
 
     val releaseStorePath = System.getenv("ANDROID_KEYSTORE_PATH")

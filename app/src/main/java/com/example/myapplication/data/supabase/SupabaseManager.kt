@@ -10,13 +10,25 @@ import kotlinx.serialization.json.Json
 
 object SupabaseManager {
     private const val TAG = "SupabaseManager"
+    const val DEFAULT_TURNSTILE_SITE_KEY = "0x4AAAAAAG0QV4EkASUoHG5K"
+    const val TURNSTILE_BASE_URL = BuildConfig.TURNSTILE_BASE_URL
 
     @Volatile
     private var _client: SupabaseClient? = null
 
+    fun getSupabaseUrl(): String = BuildConfig.SUPABASE_URL.trim().trimEnd('/')
+
+    fun getSupabaseAnonKey(): String = BuildConfig.SUPABASE_KEY.trim()
+
+    fun getTurnstileSiteKey(): String =
+        BuildConfig.TURNSTILE_SITE_KEY.trim().ifBlank { DEFAULT_TURNSTILE_SITE_KEY }
+
+    fun getTurnstileBaseUrl(): String =
+        TURNSTILE_BASE_URL.trim().ifBlank { "https://localhost/" }
+
     fun isConfigured(): Boolean {
-        val url = BuildConfig.SUPABASE_URL.trim()
-        val key = BuildConfig.SUPABASE_KEY.trim()
+        val url = getSupabaseUrl()
+        val key = getSupabaseAnonKey()
         return url.isNotBlank() &&
             key.isNotBlank() &&
             !key.startsWith("your_")
@@ -30,8 +42,8 @@ object SupabaseManager {
         return _client ?: synchronized(this) {
             _client ?: try {
                 createSupabaseClient(
-                    supabaseUrl = BuildConfig.SUPABASE_URL.trim(),
-                    supabaseKey = BuildConfig.SUPABASE_KEY.trim()
+                    supabaseUrl = getSupabaseUrl(),
+                    supabaseKey = getSupabaseAnonKey()
                 ) {
                     defaultSerializer = KotlinXSerializer(
                         Json {
