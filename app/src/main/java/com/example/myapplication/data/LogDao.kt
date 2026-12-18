@@ -37,6 +37,12 @@ interface LogDao {
     @Query("SELECT * FROM categories WHERE user_id = :userId ORDER BY name ASC")
     fun getAllCategories(userId: String): Flow<List<Category>>
 
+    @Query("SELECT * FROM categories WHERE user_id = :userId ORDER BY created_at ASC, name ASC")
+    suspend fun getAllCategoriesList(userId: String): List<Category>
+
+    @Query("SELECT * FROM categories WHERE user_id = :userId AND LOWER(TRIM(name)) = LOWER(TRIM(:name)) LIMIT 1")
+    suspend fun getCategoryByName(userId: String, name: String): Category?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategory(category: Category): Long
 
@@ -52,9 +58,15 @@ interface LogDao {
     @Query("SELECT COUNT(*) FROM categories WHERE user_id = :userId")
     suspend fun getCategoryCount(userId: String): Int
 
+    @Query("UPDATE logs SET category_id = :targetCategoryId WHERE user_id = :userId AND category_id = :duplicateCategoryId")
+    suspend fun reassignLogsCategory(userId: String, duplicateCategoryId: String, targetCategoryId: String)
+
     // --- Tags ---
     @Query("SELECT * FROM tags WHERE user_id = :userId ORDER BY name ASC")
     fun getAllTags(userId: String): Flow<List<Tag>>
+
+    @Query("SELECT * FROM tags WHERE user_id = :userId ORDER BY created_at ASC, name ASC")
+    suspend fun getAllTagsList(userId: String): List<Tag>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTag(tag: Tag): Long
@@ -68,7 +80,7 @@ interface LogDao {
     @Query("SELECT * FROM tags WHERE id = :id LIMIT 1")
     suspend fun getTagById(id: String): Tag?
 
-    @Query("SELECT * FROM tags WHERE user_id = :userId AND LOWER(name) = LOWER(:name) LIMIT 1")
+    @Query("SELECT * FROM tags WHERE user_id = :userId AND LOWER(TRIM(name)) = LOWER(TRIM(:name)) LIMIT 1")
     suspend fun getTagByName(userId: String, name: String): Tag?
 
     // --- Log Tags ---
@@ -89,6 +101,12 @@ interface LogDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertLogTag(logTag: LogTag)
 
+    @Query("UPDATE OR IGNORE log_tags SET tag_id = :targetTagId WHERE user_id = :userId AND tag_id = :duplicateTagId")
+    suspend fun reassignLogTags(userId: String, duplicateTagId: String, targetTagId: String)
+
+    @Query("DELETE FROM log_tags WHERE user_id = :userId AND tag_id = :duplicateTagId")
+    suspend fun deleteLogTagsByTagId(userId: String, duplicateTagId: String)
+
     @Query("DELETE FROM log_tags WHERE log_id = :logId")
     suspend fun deleteLogTagsForLog(logId: String)
 
@@ -99,6 +117,35 @@ interface LogDao {
             insertLogTag(LogTag(logId = logId, tagId = tagId, userId = userId))
         }
     }
+
+    @Transaction
+    suspend fun deduplicateTaxonomy(userId: String) {
+        val categoriesByKey = getAllCategoriesList(userId)
+            .groupBy { it.name.trim().lowercase() }
+        for ((key, group) in categoriesByKey) {
+            if (key.isEmpty() || group.size <= 1) continue
+            val canonical = group.first()
+            for (duplicate in group.drop(1)) {
+                reassignLogsCategory(userId, duplicate.id, canonical.id)
+                deleteCategory(duplicate)
+            }
+        }
+
+        val tagsByKey = getAllTagsList(userId)
+            .groupBy { it.name.trim().lowercase() }
+        for ((key, group) in tagsByKey) {
+            if (key.isEmpty() || group.size <= 1) continue
+            val canonical = group.first()
+            for (duplicate in group.drop(1)) {
+                reassignLogTags(userId, duplicate.id, canonical.id)
+                deleteLogTagsByTagId(userId, duplicate.id)
+                deleteTag(duplicate)
+            }
+        }
+    }
+
+    @Query("SELECT * FROM logs WHERE user_id = :userId")
+    suspend fun getAllLogsList(userId: String): List<LogEntry>
 
     // --- Logs ---
     @Transaction

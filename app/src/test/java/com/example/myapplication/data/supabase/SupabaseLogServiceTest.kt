@@ -183,6 +183,17 @@ class SupabaseLogServiceTest {
     }
 
     @Test
+    fun `formatSupabaseError translates EOFException Not enough data available cleanly`() {
+        val service = SupabaseLogService()
+        val eof = java.io.EOFException("Not enough data available")
+
+        val formatted = service.formatSupabaseError(eof, "lb_login")
+
+        assertTrue(formatted.contains("Cannot reach Supabase server", ignoreCase = true))
+        assertFalse(formatted.contains("Not enough data available", ignoreCase = true))
+    }
+
+    @Test
     fun `formatSupabaseError translates duplicate username errors cleanly`() {
         val service = SupabaseLogService()
         val raw = """

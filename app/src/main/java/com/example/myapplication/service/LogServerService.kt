@@ -536,6 +536,7 @@ class LogServerService : Service() {
                             val isAuthPath = path.startsWith("/api/login") ||
                                 path.startsWith("/api/signup") ||
                                 path == "/api/config" ||
+                                path == "/api/health" ||
                                 path == "/login" ||
                                 path.startsWith("/static")
 
@@ -562,7 +563,7 @@ class LogServerService : Service() {
                                 }
                             }
 
-                            if (session == null && !isAuthPath && path != "/") {
+                            if (session == null && !isAuthPath && path != "/" && path != "/index.html") {
                                 if (path.startsWith("/api")) {
                                     call.respond(HttpStatusCode.Unauthorized, ErrorResponse("unauthorized"))
                                 } else {
@@ -572,7 +573,7 @@ class LogServerService : Service() {
                             }
                         }
 
-                        get("/") {
+                        suspend fun serveDashboardHtml(call: ApplicationCall) {
                             val session = call.sessions.get<WebSession>()
                             if (session == null) {
                                 call.respondRedirect("/login")
@@ -588,6 +589,9 @@ class LogServerService : Service() {
                                 }
                             }
                         }
+
+                        get("/") { serveDashboardHtml(call) }
+                        get("/index.html") { serveDashboardHtml(call) }
 
                         get("/login") {
                             try {
@@ -648,6 +652,9 @@ class LogServerService : Service() {
                         }
 
                         route("/api") {
+                            get("/health") {
+                                call.respond(ConfigResponse(postgres_connected = SupabaseManager.isConfigured()))
+                            }
                             get("/config") {
                                 call.respond(ConfigResponse(postgres_connected = SupabaseManager.isConfigured()))
                             }
@@ -1833,13 +1840,13 @@ class LogServerService : Service() {
                                     }
                                 }
 
-                                post("/webhook") {
+                                suspend fun handleWebhookOrIngest(call: ApplicationCall) {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val req = call.receive<WebhookLogRequest>()
                                     if (req.message.isBlank()) {
                                         call.respond(HttpStatusCode.BadRequest, ErrorResponse("Message is required"))
-                                        return@post
+                                        return
                                     }
                                     val apiResponse = withSupabaseSession(session) {
                                         var resolvedCatId = req.category_id?.takeIf { it.isNotBlank() }
@@ -1894,6 +1901,9 @@ class LogServerService : Service() {
                                     _logFlow.emit(apiResponse)
                                     call.respond(HttpStatusCode.Created, apiResponse)
                                 }
+
+                                post("/webhook") { handleWebhookOrIngest(call) }
+                                post("/ingest") { handleWebhookOrIngest(call) }
 
                                 post("/logout") {
                                     val session = call.sessions.get<WebSession>()

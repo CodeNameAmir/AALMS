@@ -6,7 +6,9 @@ import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.serializer.KotlinXSerializer
+import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.serialization.json.Json
+import java.util.concurrent.TimeUnit
 
 object SupabaseManager {
     private const val TAG = "SupabaseManager"
@@ -45,6 +47,14 @@ object SupabaseManager {
                     supabaseUrl = getSupabaseUrl(),
                     supabaseKey = getSupabaseAnonKey()
                 ) {
+                    httpEngine = OkHttp.create {
+                        config {
+                            retryOnConnectionFailure(true)
+                            connectTimeout(15, TimeUnit.SECONDS)
+                            readTimeout(30, TimeUnit.SECONDS)
+                            writeTimeout(20, TimeUnit.SECONDS)
+                        }
+                    }
                     defaultSerializer = KotlinXSerializer(
                         Json {
                             ignoreUnknownKeys = true

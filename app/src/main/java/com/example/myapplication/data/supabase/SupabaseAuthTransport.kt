@@ -1,7 +1,7 @@
 package com.example.myapplication.data.supabase
 
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -11,6 +11,9 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.io.EOFException
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 data class HttpResponseData(
     val statusCode: Int,
@@ -39,12 +42,20 @@ object BuildConfigSupabaseConfigProvider : SupabaseConfigProvider {
 
 class KtorSupabaseHttpTransport : SupabaseHttpTransport {
     private val client by lazy {
-        HttpClient(CIO) {
+        HttpClient(OkHttp) {
             expectSuccess = false
+            engine {
+                config {
+                    retryOnConnectionFailure(true)
+                    connectTimeout(15, TimeUnit.SECONDS)
+                    readTimeout(25, TimeUnit.SECONDS)
+                    writeTimeout(20, TimeUnit.SECONDS)
+                }
+            }
             install(HttpTimeout) {
-                requestTimeoutMillis = 20_000
-                connectTimeoutMillis = 12_000
-                socketTimeoutMillis = 20_000
+                requestTimeoutMillis = 25_000
+                connectTimeoutMillis = 15_000
+                socketTimeoutMillis = 25_000
             }
         }
     }
@@ -54,19 +65,33 @@ class KtorSupabaseHttpTransport : SupabaseHttpTransport {
         headers: Map<String, String>,
         jsonBody: String
     ): HttpResponseData {
-        val response = client.post(url) {
-            contentType(ContentType.Application.Json)
-            headers.forEach { (key, value) ->
-                if (!key.equals("Content-Type", ignoreCase = true)) {
-                    header(key, value)
+        var lastException: Exception? = null
+        repeat(2) { attempt ->
+            try {
+                val response = client.post(url) {
+                    contentType(ContentType.Application.Json)
+                    headers.forEach { (key, value) ->
+                        if (!key.equals("Content-Type", ignoreCase = true)) {
+                            header(key, value)
+                        }
+                    }
+                    setBody(jsonBody)
+                }
+                return HttpResponseData(
+                    statusCode = response.status.value,
+                    body = response.bodyAsText()
+                )
+            } catch (e: Exception) {
+                lastException = e
+                val isTransientEof = e is EOFException ||
+                    e is IOException ||
+                    (e.message?.contains("Not enough data available", ignoreCase = true) == true)
+                if (!isTransientEof || attempt == 1) {
+                    throw e
                 }
             }
-            setBody(jsonBody)
         }
-        return HttpResponseData(
-            statusCode = response.status.value,
-            body = response.bodyAsText()
-        )
+        throw lastException ?: IOException("Request failed")
     }
 }
 

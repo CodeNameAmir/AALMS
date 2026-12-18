@@ -164,7 +164,7 @@ dependencies {
     // Supabase & Ktor Client
     implementation(platform(libs.supabase.bom))
     implementation(libs.supabase.postgrest)
-    implementation(libs.ktor.client.cio)
+    implementation(libs.ktor.client.okhttp)
     constraints {
         implementation("androidx.browser:browser") {
             version { strictly("1.8.0") }

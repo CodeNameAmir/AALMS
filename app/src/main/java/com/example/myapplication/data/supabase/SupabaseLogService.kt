@@ -371,7 +371,9 @@ class SupabaseLogService(
             "HttpRequestTimeoutException",
             "ConnectTimeoutException",
             "ClosedChannelException",
-            "SSLException"
+            "SSLException",
+            "EOFException",
+            "StreamResetException"
         ).any { marker ->
             classNames.contains(marker, ignoreCase = true) ||
                 combinedMessages.contains(marker, ignoreCase = true)
@@ -383,6 +385,8 @@ class SupabaseLogService(
             "No address associated with hostname",
             "Software caused connection abort",
             "Connection reset",
+            "Not enough data available",
+            "unexpected end of stream",
             "timed out"
         ).any { marker ->
             combinedMessages.contains(marker, ignoreCase = true)
@@ -1007,7 +1011,7 @@ class SupabaseLogService(
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
             cachedWorkspace?.let { cached ->
-                if (cached.token == token && (now - cached.fetchedAtMs) < 1500L) {
+                if (cached.token == token && (now - cached.fetchedAtMs) < 5000L) {
                     _workspaceError.value = null
                     return cached.snapshot
                 }
@@ -1027,7 +1031,7 @@ class SupabaseLogService(
             val recheckNow = System.currentTimeMillis()
             if (!forceRefresh) {
                 cachedWorkspace?.let { cached ->
-                    if (cached.token == token && (recheckNow - cached.fetchedAtMs) < 1500L) {
+                    if (cached.token == token && (recheckNow - cached.fetchedAtMs) < 5000L) {
                         _workspaceError.value = null
                         return@withLock cached.snapshot
                     }

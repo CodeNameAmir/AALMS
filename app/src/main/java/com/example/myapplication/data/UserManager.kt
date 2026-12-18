@@ -224,6 +224,7 @@ class UserManager(
                 )
                 if (!resolvedId.isNullOrBlank()) {
                     val resolvedUser = logDao.getUserById(resolvedId)
+                    logDao.deduplicateTaxonomy(resolvedId)
                     seedLocalDefaultsIfEmpty(resolvedId)
                     context.dataStore.edit { editPrefs ->
                         editPrefs[LOCAL_USER_ID_KEY] = resolvedId

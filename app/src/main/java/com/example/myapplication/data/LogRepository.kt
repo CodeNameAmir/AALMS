@@ -384,7 +384,7 @@ class LogRepository(
         val localUserId = localUserIdOverride ?: userManager.getEffectiveLocalUserId() ?: userId
 
         val cloudCategoryNames = supabaseLogService.fetchCategories(cloudUserId)
-            .map { it.name.lowercase() }
+            .map { it.name.trim().lowercase() }
             .toSet()
         val localCategories = logDao.getAllCategories(localUserId).first()
         for (cat in localCategories) {
@@ -393,9 +393,14 @@ class LogRepository(
             }
         }
 
+        val cloudTagNames = supabaseLogService.fetchTags(cloudUserId)
+            .map { it.name.trim().lowercase() }
+            .toSet()
         val localTags = logDao.getAllTags(localUserId).first()
         for (tag in localTags) {
-            supabaseLogService.insertTag(tag.copy(userId = cloudUserId))
+            if (!cloudTagNames.contains(tag.name.trim().lowercase())) {
+                supabaseLogService.insertTag(tag.copy(userId = cloudUserId))
+            }
         }
 
         val localLogs = logDao.getFilteredLogs(localUserId, "", "", "").first()
@@ -428,20 +433,91 @@ class LogRepository(
             logDao.insertUser(User(id = localUserId, username = username, passwordHash = ""))
         }
 
+        // First heal any pre-existing duplicate local categories/tags before matching cloud items.
+        logDao.deduplicateTaxonomy(localUserId)
+
+        val localCatsById = logDao.getAllCategoriesList(localUserId).associateBy { it.id }.toMutableMap()
+        val localCatsByName = localCatsById.values.associateBy { it.name.trim().lowercase() }.toMutableMap()
+        val categoryIdMap = mutableMapOf<String, String>()
+
         val cloudCategories = supabaseLogService.fetchCategories(cloudUserId)
         for (cat in cloudCategories) {
-            logDao.insertCategory(cat.copy(userId = localUserId))
+            val normalizedName = cat.name.trim()
+            val key = normalizedName.lowercase()
+            if (key.isEmpty()) continue
+            val existing = localCatsById[cat.id] ?: localCatsByName[key]
+            if (existing != null) {
+                categoryIdMap[cat.id] = existing.id
+            } else {
+                val inserted = cat.copy(userId = localUserId, name = normalizedName)
+                logDao.insertCategory(inserted)
+                localCatsById[inserted.id] = inserted
+                localCatsByName[key] = inserted
+                categoryIdMap[cat.id] = inserted.id
+            }
         }
+
+        val localTagsById = logDao.getAllTagsList(localUserId).associateBy { it.id }.toMutableMap()
+        val localTagsByName = localTagsById.values.associateBy { it.name.trim().lowercase() }.toMutableMap()
+        val tagIdMap = mutableMapOf<String, String>()
 
         val cloudTags = supabaseLogService.fetchTags(cloudUserId)
         for (tag in cloudTags) {
-            logDao.insertTag(tag.copy(userId = localUserId))
+            val normalizedName = tag.name.trim().removePrefix("#").trim()
+            val key = normalizedName.lowercase()
+            if (key.isEmpty()) continue
+            val existing = localTagsById[tag.id] ?: localTagsByName[key]
+            if (existing != null) {
+                tagIdMap[tag.id] = existing.id
+            } else {
+                val inserted = tag.copy(userId = localUserId, name = normalizedName)
+                logDao.insertTag(inserted)
+                localTagsById[inserted.id] = inserted
+                localTagsByName[key] = inserted
+                tagIdMap[tag.id] = inserted.id
+            }
+        }
+
+        val existingLogs = logDao.getAllLogsList(localUserId)
+        val existingLogIds = existingLogs.map { it.id }.toHashSet()
+        val existingLogsBySignature = existingLogs.associateBy {
+            "${it.message.trim()}|${it.createdAt / 1000L}"
         }
 
         val cloudLogs = supabaseLogService.fetchAllLogsWithDetails(cloudUserId)
         for (item in cloudLogs) {
-            logDao.insertLog(item.log.copy(userId = localUserId))
-            logDao.replaceTagsForLog(item.log.id, item.tags.map { it.id }, localUserId)
+            val mappedCategoryId = item.log.categoryId
+                ?.takeIf { it.isNotBlank() }
+                ?.let { cid ->
+                    categoryIdMap[cid]
+                        ?: localCatsById[cid]?.id
+                        ?: item.categoryName?.trim()?.lowercase()?.let { localCatsByName[it]?.id }
+                }
+                ?.takeIf { localCatsById.containsKey(it) }
+
+            val mappedTagIds = item.tags.mapNotNull { t ->
+                val resolved = tagIdMap[t.id]
+                    ?: localTagsById[t.id]?.id
+                    ?: localTagsByName[t.name.trim().removePrefix("#").trim().lowercase()]?.id
+                resolved?.takeIf { localTagsById.containsKey(it) }
+            }.distinct()
+
+            val targetLogId = if (existingLogIds.contains(item.log.id)) {
+                item.log.id
+            } else {
+                val sig = "${item.log.message.trim()}|${item.log.createdAt / 1000L}"
+                existingLogsBySignature[sig]?.id ?: item.log.id
+            }
+
+            logDao.insertLog(
+                item.log.copy(
+                    id = targetLogId,
+                    userId = localUserId,
+                    categoryId = mappedCategoryId
+                )
+            )
+            logDao.replaceTagsForLog(targetLogId, mappedTagIds, localUserId)
+            existingLogIds.add(targetLogId)
         }
         return cloudLogs.size
     }
