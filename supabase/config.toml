@@ -1,0 +1,10 @@
+# Supabase CLI configuration for self-hosting Logbook (AALMS)
+#
+# IMPORTANT: `public-auth` MUST have `verify_jwt = false` because the Android
+# client invokes POST /functions/v1/public-auth during public signup and OTP
+# resend with only the `apikey` header (no user JWT / Authorization Bearer header).
+# Authentication and abuse protection for this endpoint are enforced via
+# server-side Cloudflare Turnstile verification and database cooldowns.
+
+[functions.public-auth]
+verify_jwt = false
