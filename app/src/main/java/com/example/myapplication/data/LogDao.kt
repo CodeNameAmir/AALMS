@@ -56,6 +56,15 @@ interface LogDao {
     @Query("SELECT * FROM categories WHERE id = :id LIMIT 1")
     suspend fun getCategoryById(id: String): Category?
 
+    @Query("SELECT * FROM categories WHERE id = :id AND user_id = :userId LIMIT 1")
+    suspend fun getCategoryByIdForUser(id: String, userId: String): Category?
+
+    @Query("UPDATE categories SET name = :name, color = :color WHERE id = :id AND user_id = :userId")
+    suspend fun updateCategoryForUser(id: String, userId: String, name: String, color: String): Int
+
+    @Query("DELETE FROM categories WHERE id = :id AND user_id = :userId")
+    suspend fun deleteCategoryByIdAndUser(id: String, userId: String): Int
+
     @Query("SELECT COUNT(*) FROM categories WHERE user_id = :userId")
     suspend fun getCategoryCount(userId: String): Int
 
@@ -80,6 +89,15 @@ interface LogDao {
 
     @Query("SELECT * FROM tags WHERE id = :id LIMIT 1")
     suspend fun getTagById(id: String): Tag?
+
+    @Query("SELECT * FROM tags WHERE id = :id AND user_id = :userId LIMIT 1")
+    suspend fun getTagByIdForUser(id: String, userId: String): Tag?
+
+    @Query("UPDATE tags SET name = :name, color = :color WHERE id = :id AND user_id = :userId")
+    suspend fun updateTagForUser(id: String, userId: String, name: String, color: String): Int
+
+    @Query("DELETE FROM tags WHERE id = :id AND user_id = :userId")
+    suspend fun deleteTagByIdAndUser(id: String, userId: String): Int
 
     @Query("SELECT * FROM tags WHERE user_id = :userId AND LOWER(TRIM(name)) = LOWER(TRIM(:name)) LIMIT 1")
     suspend fun getTagByName(userId: String, name: String): Tag?
@@ -110,6 +128,9 @@ interface LogDao {
 
     @Query("DELETE FROM log_tags WHERE log_id = :logId")
     suspend fun deleteLogTagsForLog(logId: String)
+
+    @Query("DELETE FROM log_tags WHERE log_id = :logId AND user_id = :userId")
+    suspend fun deleteLogTagsForLogAndUser(logId: String, userId: String)
 
     @Transaction
     suspend fun replaceTagsForLog(logId: String, tagIds: List<String>, userId: String) {
@@ -207,21 +228,76 @@ interface LogDao {
     @Query("UPDATE logs SET pinned = NOT pinned, updated_at = :updatedAt WHERE id = :id")
     suspend fun togglePin(id: String, updatedAt: Long = System.currentTimeMillis())
 
+    @Query("UPDATE logs SET pinned = NOT pinned, updated_at = :updatedAt WHERE id = :id AND user_id = :userId")
+    suspend fun togglePinForUser(id: String, userId: String, updatedAt: Long = System.currentTimeMillis()): Int
+
     @Query("SELECT * FROM logs WHERE id = :id LIMIT 1")
     suspend fun getLogById(id: String): LogEntry?
+
+    @Query("SELECT * FROM logs WHERE id = :id AND user_id = :userId LIMIT 1")
+    suspend fun getLogByIdForUser(id: String, userId: String): LogEntry?
+
+    @Query("DELETE FROM logs WHERE id = :id AND user_id = :userId")
+    suspend fun deleteLogByIdAndUser(id: String, userId: String): Int
+
+    @Query("""
+        UPDATE logs
+        SET message = :message,
+            category_id = :categoryId,
+            pinned = :pinned,
+            attachment_name = :attachmentName,
+            attachment_path = :attachmentPath,
+            attachment_size = :attachmentSize,
+            updated_at = :updatedAt
+        WHERE id = :id AND user_id = :userId
+    """)
+    suspend fun updateLogForUser(
+        id: String,
+        userId: String,
+        message: String,
+        categoryId: String?,
+        pinned: Boolean,
+        attachmentName: String?,
+        attachmentPath: String?,
+        attachmentSize: Long?,
+        updatedAt: Long
+    ): Int
 
     // --- Log Attachments ---
     @Query("SELECT * FROM log_attachments WHERE log_id = :logId ORDER BY created_at ASC")
     suspend fun getAttachmentsForLog(logId: String): List<LogAttachment>
 
+    @Query("SELECT * FROM log_attachments WHERE log_id = :logId AND user_id = :userId ORDER BY created_at ASC")
+    suspend fun getAttachmentsForLogAndUser(logId: String, userId: String): List<LogAttachment>
+
     @Query("SELECT * FROM log_attachments WHERE id = :attachmentId LIMIT 1")
     suspend fun getAttachmentById(attachmentId: String): LogAttachment?
+
+    @Query("""
+        SELECT COUNT(*) FROM log_attachments
+        WHERE user_id = :userId
+          AND (file_name = :fileName OR file_path = :fileName OR file_path LIKE '%/' || :fileName)
+    """)
+    suspend fun countAttachmentsOwnedByUser(userId: String, fileName: String): Int
+
+    @Query("""
+        SELECT COUNT(*) FROM logs
+        WHERE user_id = :userId
+          AND (attachment_path = :fileName OR attachment_path LIKE '%/' || :fileName)
+    """)
+    suspend fun countLegacyAttachmentsOwnedByUser(userId: String, fileName: String): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAttachment(attachment: LogAttachment)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAttachments(attachments: List<LogAttachment>)
+
+    @Query("DELETE FROM log_attachments WHERE id = :attachmentId AND user_id = :userId")
+    suspend fun deleteAttachmentByIdAndUser(attachmentId: String, userId: String): Int
+
+    @Query("DELETE FROM log_attachments WHERE log_id = :logId AND user_id = :userId")
+    suspend fun deleteAttachmentsForLogAndUser(logId: String, userId: String): Int
 
     @Query("DELETE FROM log_attachments WHERE id = :attachmentId")
     suspend fun deleteAttachmentById(attachmentId: String)

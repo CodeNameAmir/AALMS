@@ -58,7 +58,7 @@ object SupabaseManager {
                     defaultSerializer = KotlinXSerializer(
                         Json {
                             ignoreUnknownKeys = true
-                            isLenient = true
+                            isLenient = false
                             coerceInputValues = true
                             encodeDefaults = true
                         }

@@ -9,12 +9,16 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,6 +80,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -83,6 +89,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -92,6 +99,7 @@ import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.supabase.SupabaseManager
 import com.example.myapplication.service.LogServerService
 import com.example.myapplication.ui.components.PrivacyPolicyDialog
+import com.example.myapplication.ui.logs.restartServer
 import com.example.myapplication.ui.logs.startServer
 import com.example.myapplication.ui.logs.stopServer
 import com.example.myapplication.ui.theme.EmeraldStatus
@@ -109,7 +117,7 @@ fun LoginScreen(
     onLoginSuccess: () -> Unit
 ) {
     var identifier by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var showPrivacyDialog by rememberSaveable { mutableStateOf(false) }
     var addressCopied by remember { mutableStateOf(false) }
@@ -132,12 +140,13 @@ fun LoginScreen(
     val serverPort by viewModel.serverPort.collectAsStateWithLifecycle()
     val isServerRunning by LogServerService.isRunningFlow.collectAsStateWithLifecycle()
     val activeServerPort by LogServerService.activePortFlow.collectAsStateWithLifecycle()
+    val activeServerHost by LogServerService.activeHostFlow.collectAsStateWithLifecycle()
     val serverError by LogServerService.serverErrorFlow.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val supabaseConfigured = remember { SupabaseManager.isConfigured() }
-    val localIpAddress = remember(isServerRunning, activeServerPort) {
-        LogServerService.getLocalIpAddress() ?: "127.0.0.1"
+    val displayedHost = remember(isServerRunning, activeServerPort, activeServerHost) {
+        LogServerService.getDisplayHost(activeServerHost)
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -209,6 +218,13 @@ fun LoginScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    val copyServerUrl: () -> Unit = {
+                        val serverUrl = "http://$displayedHost:$activeServerPort"
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Web Server URL", serverUrl))
+                        addressCopied = true
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -238,128 +254,121 @@ fun LoginScreen(
 
                         Spacer(modifier = Modifier.width(8.dp))
 
-                        val activeStatusColor = EmeraldStatus
-                        OutlinedButton(
+                        Surface(
                             onClick = { toggleWebServer() },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isServerRunning) activeStatusColor.copy(alpha = 0.55f)
-                                else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                contentColor = if (isServerRunning) activeStatusColor else MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("login_server_toggle_button")
                         ) {
-                            if (isServerRunning) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(activeStatusColor)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Stop Server",
-                                    fontFamily = GeistFontFamily,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = activeStatusColor,
-                                    maxLines = 1
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.Default.Stop,
-                                    contentDescription = "Stop web server",
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Start web server",
-                                    tint = activeStatusColor,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Start Server",
-                                    fontFamily = GeistFontFamily,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1
-                                )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isServerRunning) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(EmeraldStatus)
+                                    )
+                                    Text(
+                                        text = "Stop Server",
+                                        fontFamily = GeistFontFamily,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = "Start web server",
+                                        tint = EmeraldStatus,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Start Server",
+                                        fontFamily = GeistFontFamily,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
 
-                    if (isServerRunning) {
-                        val serverUrl = "http://$localIpAddress:$activeServerPort"
+                    AnimatedVisibility(
+                        visible = isServerRunning,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        val serverUrl = "http://$displayedHost:$activeServerPort"
+                        val mutedSchemeColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        val hostColor = MaterialTheme.colorScheme.onSurface
+                        val formattedUrl = remember(displayedHost, activeServerPort, mutedSchemeColor, hostColor) {
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(color = mutedSchemeColor)) {
+                                    append("http://")
+                                }
+                                withStyle(SpanStyle(color = hostColor, fontWeight = FontWeight.Medium)) {
+                                    append(displayedHost)
+                                }
+                                withStyle(SpanStyle(color = mutedSchemeColor)) {
+                                    append(":")
+                                    append(activeServerPort.toString())
+                                }
+                            }
+                        }
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, EmeraldStatus.copy(alpha = 0.45f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 420.dp)
                                 .padding(top = 12.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = copyServerUrl)
                                 .testTag("login_server_address_banner")
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(EmeraldStatus)
-                                        )
-                                        Text(
-                                            text = "Web dashboard URL",
-                                            fontFamily = GeistFontFamily,
-                                            fontSize = 11.5.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Text(
-                                        text = serverUrl,
-                                        fontFamily = SpaceMonoFontFamily,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = EmeraldStatus,
-                                        softWrap = true,
-                                        modifier = Modifier.testTag("login_server_address_text")
-                                    )
-                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(EmeraldStatus)
+                                )
+                                Text(
+                                    text = formattedUrl,
+                                    fontFamily = SpaceMonoFontFamily,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("login_server_address_text")
+                                )
                                 IconButton(
-                                    onClick = {
-                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        clipboard.setPrimaryClip(ClipData.newPlainText("Web Server URL", serverUrl))
-                                        addressCopied = true
-                                    },
+                                    onClick = copyServerUrl,
                                     modifier = Modifier.testTag("login_server_copy_button")
                                 ) {
                                     Icon(
                                         imageVector = if (addressCopied) Icons.Default.Check else Icons.Default.ContentCopy,
-                                        contentDescription = if (addressCopied) "Server address copied" else "Copy server address",
+                                        contentDescription = if (addressCopied) "Server address copied" else "Copy server address: $serverUrl",
                                         tint = if (addressCopied) EmeraldStatus else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
@@ -508,7 +517,7 @@ fun LoginScreen(
                                     val prefill = unverifiedEmailHint.ifBlank {
                                         identifier.trim().takeIf { it.contains("@") }.orEmpty()
                                     }
-                                    viewModel.navigateToVerifyEmail(prefillEmail = prefill)
+                                    viewModel.navigateToVerifyEmail(prefillEmail = prefill, preserveAutoLogin = true)
                                 }
                             )
 

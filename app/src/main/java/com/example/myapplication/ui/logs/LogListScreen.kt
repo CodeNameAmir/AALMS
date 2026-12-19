@@ -688,8 +688,9 @@ private fun ObsidianFeedHeader(
     onFilterHasFileChange: (Boolean) -> Unit,
     onClearFilters: () -> Unit
 ) {
-    val ip = remember(isServerRunning, activeServerPort) {
-        LogServerService.getLocalIpAddress() ?: "127.0.0.1"
+    val activeServerHost by LogServerService.activeHostFlow.collectAsState()
+    val ip = remember(isServerRunning, activeServerPort, activeServerHost) {
+        LogServerService.getDisplayHost(activeServerHost)
     }
 
     Surface(

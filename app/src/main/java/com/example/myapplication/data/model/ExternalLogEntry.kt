@@ -13,6 +13,7 @@ data class ExternalLogEntry(
     @SerializedName(value = "category_name", alternate = ["category"]) @SerialName("category_name") val categoryName: String? = null,
     @SerializedName("category_color") @SerialName("category_color") val categoryColor: String? = null,
     @SerializedName("tags") @SerialName("tags") val tags: List<String> = emptyList(),
+    @SerializedName("tag_colors") @SerialName("tag_colors") val tagColors: Map<String, String> = emptyMap(),
     @SerializedName("pinned") @SerialName("pinned") val pinned: Boolean = false,
     @SerializedName("created_at") @SerialName("created_at") val createdAt: String? = null,
     @SerializedName("updated_at") @SerialName("updated_at") val updatedAt: String? = null,

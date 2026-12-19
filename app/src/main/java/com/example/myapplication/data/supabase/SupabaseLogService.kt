@@ -49,11 +49,6 @@ sealed class SupabaseLoginResult {
     ) : SupabaseLoginResult()
 }
 
-sealed class SupabaseRegisterResult {
-    data class Success(val user: User? = null, val sessionToken: String? = null) : SupabaseRegisterResult()
-    data class Failure(val message: String, val isConflict: Boolean = false) : SupabaseRegisterResult()
-}
-
 sealed class SupabaseConnectionStatus {
     data object Idle : SupabaseConnectionStatus()
     data object Checking : SupabaseConnectionStatus()
@@ -80,13 +75,6 @@ data class LbUserDto(
 data class LbLoginResponse(
     @SerialName("token") val token: String,
     @SerialName("user") val user: LbUserDto
-)
-
-@Serializable
-data class LbRegisterResponse(
-    @SerialName("ok") val ok: Boolean? = null,
-    @SerialName("token") val token: String? = null,
-    @SerialName("user") val user: LbUserDto? = null
 )
 
 @Serializable
@@ -219,7 +207,7 @@ class SupabaseLogService(
     private val tag = "SupabaseLogService"
     private val authJson = Json {
         ignoreUnknownKeys = true
-        isLenient = true
+        isLenient = false
         coerceInputValues = true
     }
     private val refreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
@@ -247,6 +235,7 @@ class SupabaseLogService(
     private var networkAvailabilityProvider: (() -> Boolean)? = null
 
     private val coroutineToken = ThreadLocal<String?>()
+    private val inIsolatedScope = ThreadLocal<Boolean>()
 
     private data class CachedWorkspace(
         val token: String,
@@ -306,14 +295,44 @@ class SupabaseLogService(
         sessionToken = clean
     }
 
-    suspend fun <T> withSessionToken(token: String?, block: suspend () -> T): T {
-        val clean = token?.takeIf { it.isNotBlank() } ?: return block()
-        return withContext(coroutineToken.asContextElement(value = clean)) {
+    /**
+     * Runs [block] bound strictly to [token] without reading from or mutating
+     * the Android app's singleton session token or DataStore tokenProvider.
+     * Fails closed immediately with an UNAUTHORIZED exception if [token] is null or blank.
+     */
+    suspend fun <T> withIsolatedSessionToken(token: String?, block: suspend () -> T): T {
+        val clean = token?.trim()?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("UNAUTHORIZED: Missing or invalid session token.")
+        return withContext(
+            coroutineToken.asContextElement(value = clean) +
+                inIsolatedScope.asContextElement(value = true)
+        ) {
             block()
         }
     }
 
+    /**
+     * Runs [block] inside an isolated empty session scope so Local SQLite web routes
+     * succeed normally while remaining unable to read the Android app's singleton
+     * Supabase session token or DataStore tokenProvider.
+     */
+    suspend fun <T> withLocalIsolationScope(block: suspend () -> T): T {
+        return withContext(
+            coroutineToken.asContextElement(value = null) +
+                inIsolatedScope.asContextElement(value = true)
+        ) {
+            block()
+        }
+    }
+
+    suspend fun <T> withSessionToken(token: String?, block: suspend () -> T): T {
+        return withIsolatedSessionToken(token, block)
+    }
+
     suspend fun getActiveToken(): String? {
+        if (inIsolatedScope.get() == true) {
+            return coroutineToken.get()?.takeIf { it.isNotBlank() }
+        }
         coroutineToken.get()?.takeIf { it.isNotBlank() }?.let { return it }
         sessionToken?.takeIf { it.isNotBlank() }?.let { return it }
         val loaded = try {
@@ -356,7 +375,7 @@ class SupabaseLogService(
 
     private suspend fun handleSessionUnauthorizedIfNeeded(e: Exception) {
         val raw = e.localizedMessage ?: e.message ?: ""
-        if (isSessionUnauthorizedError(raw) && coroutineToken.get().isNullOrBlank()) {
+        if (isSessionUnauthorizedError(raw) && inIsolatedScope.get() != true && coroutineToken.get().isNullOrBlank()) {
             sessionToken = null
             cachedWorkspace = null
             try {
@@ -437,13 +456,16 @@ class SupabaseLogService(
     }
 
     suspend fun testConnection(hasInternet: Boolean? = null): SupabaseConnectionStatus {
-        _connectionStatus.value = SupabaseConnectionStatus.Checking
+        val isolated = inIsolatedScope.get() == true
+        if (!isolated) _connectionStatus.value = SupabaseConnectionStatus.Checking
         val client = SupabaseManager.getClient()
         if (client == null) {
             val msg = "Supabase is not configured. Set SUPABASE_KEY in Secrets panel."
             val status = SupabaseConnectionStatus.NotConfigured(msg)
-            _connectionStatus.value = status
-            _workspaceError.value = msg
+            if (!isolated) {
+                _connectionStatus.value = status
+                _workspaceError.value = msg
+            }
             return status
         }
 
@@ -451,8 +473,10 @@ class SupabaseLogService(
         if (!internetOk) {
             val msg = "No internet connection. Cannot reach Supabase server."
             val status = SupabaseConnectionStatus.Disconnected(msg)
-            _connectionStatus.value = status
-            _workspaceError.value = msg
+            if (!isolated) {
+                _connectionStatus.value = status
+                _workspaceError.value = msg
+            }
             return status
         }
 
@@ -460,8 +484,10 @@ class SupabaseLogService(
         if (token.isNullOrBlank()) {
             val msg = "No active Supabase session. Sign out and sign in with Supabase to connect."
             val status = SupabaseConnectionStatus.SessionRequired(msg)
-            _connectionStatus.value = status
-            _workspaceError.value = msg
+            if (!isolated) {
+                _connectionStatus.value = status
+                _workspaceError.value = msg
+            }
             return status
         }
 
@@ -470,9 +496,9 @@ class SupabaseLogService(
                 function = "lb_me",
                 parameters = buildJsonObject { put("p_token", token) }
             ).decodeAs<LbUserDto>()
-            _workspaceError.value = null
+            if (!isolated) _workspaceError.value = null
             val status = SupabaseConnectionStatus.Connected(dto.username)
-            _connectionStatus.value = status
+            if (!isolated) _connectionStatus.value = status
             status
         } catch (e: Exception) {
             Log.e(tag, "testConnection (lb_me) failed", e)
@@ -484,8 +510,10 @@ class SupabaseLogService(
             } else {
                 SupabaseConnectionStatus.Disconnected(msg)
             }
-            _connectionStatus.value = status
-            _workspaceError.value = msg
+            if (!isolated) {
+                _connectionStatus.value = status
+                _workspaceError.value = msg
+            }
             status
         }
     }
@@ -542,7 +570,11 @@ class SupabaseLogService(
         }
     }
 
-    suspend fun login(username: String, passwordPlain: String): SupabaseLoginResult {
+    suspend fun login(
+        username: String,
+        passwordPlain: String,
+        persistToClientSession: Boolean = true
+    ): SupabaseLoginResult {
         if (!configProvider.isConfigured()) {
             return SupabaseLoginResult.Failure("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
         }
@@ -569,7 +601,9 @@ class SupabaseLogService(
 
             if (httpResponse.statusCode in 200..299) {
                 val response = authJson.decodeFromString<LbLoginResponse>(httpResponse.body)
-                setSessionToken(response.token)
+                if (persistToClientSession && inIsolatedScope.get() != true) {
+                    setSessionToken(response.token)
+                }
                 SupabaseLoginResult.Success(
                     user = User(
                         id = response.user.id,
@@ -841,52 +875,6 @@ class SupabaseLogService(
         }
     }
 
-    suspend fun register(username: String, passwordPlain: String): SupabaseRegisterResult {
-        val client = SupabaseManager.getClient()
-            ?: return SupabaseRegisterResult.Failure("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
-        if (networkAvailabilityProvider?.invoke() == false) {
-            return SupabaseRegisterResult.Failure("No internet connection. Cannot reach Supabase server.")
-        }
-        val cleanUsername = username.trim()
-        if (cleanUsername.length < 2 || cleanUsername.length > 64) {
-            return SupabaseRegisterResult.Failure("Username must be between 2 and 64 characters.")
-        }
-        if (passwordPlain.length < 6 || passwordPlain.length > 128) {
-            return SupabaseRegisterResult.Failure("Password must be between 6 and 128 characters.")
-        }
-        return try {
-            val response = client.postgrest.rpc(
-                function = "lb_register",
-                parameters = buildJsonObject {
-                    put("p_username", cleanUsername)
-                    put("p_password", passwordPlain)
-                }
-            ).decodeAs<LbRegisterResponse>()
-
-            val user = response.user?.let {
-                User(
-                    id = it.id,
-                    username = it.username,
-                    passwordHash = "",
-                    createdAt = System.currentTimeMillis(),
-                    mustChangePassword = it.mustChangePassword
-                )
-            }
-            SupabaseRegisterResult.Success(
-                user = user,
-                sessionToken = response.token?.takeIf { it.isNotBlank() }
-            )
-        } catch (e: Exception) {
-            Log.e(tag, "lb_register failed", e)
-            val raw = (e.localizedMessage ?: e.message ?: "").trim()
-            val isConflict = raw.contains("already exists", ignoreCase = true) || raw.contains("23505")
-            SupabaseRegisterResult.Failure(
-                message = formatSupabaseError(e, "lb_register"),
-                isConflict = isConflict
-            )
-        }
-    }
-
     suspend fun fetchMe(): User? {
         val client = SupabaseManager.getClient() ?: return null
         val token = getActiveToken() ?: return null
@@ -910,18 +898,30 @@ class SupabaseLogService(
     }
 
     suspend fun logout() {
-        val client = SupabaseManager.getClient()
         val token = getActiveToken()
-        sessionToken = null
-        cachedWorkspace = null
-        if (client != null && !token.isNullOrBlank()) {
+        val isolated = inIsolatedScope.get() == true
+        if (!isolated) {
+            sessionToken = null
+            cachedWorkspace = null
+        }
+        if (configProvider.isConfigured() && !token.isNullOrBlank()) {
             try {
-                client.postgrest.rpc(
-                    function = "lb_logout",
-                    parameters = buildJsonObject { put("p_token", token) }
+                val baseUrl = configProvider.supabaseUrl().trimEnd('/')
+                val anonKey = configProvider.anonKey()
+                val payload = buildJsonObject {
+                    put("p_token", token)
+                }.toString()
+                httpTransport.postJson(
+                    url = "$baseUrl/rest/v1/rpc/lb_logout",
+                    headers = rpcAuthHeaders(anonKey),
+                    jsonBody = payload
                 )
             } catch (e: Exception) {
-                Log.w(tag, "lb_logout failed", e)
+                try {
+                    Log.w(tag, "lb_logout failed", e)
+                } catch (_: RuntimeException) {
+                    // Android Log is not mocked in plain JVM unit tests.
+                }
             }
         }
     }
@@ -945,13 +945,11 @@ class SupabaseLogService(
             ).decodeAs<LbChangePasswordResponse>()
 
             if (res.ok && !res.token.isNullOrBlank()) {
-                if (coroutineToken.get().isNullOrBlank()) {
+                if (inIsolatedScope.get() != true && coroutineToken.get().isNullOrBlank()) {
                     setSessionToken(res.token)
                     tokenUpdatedListener?.invoke(res.token)
-                } else {
-                    cachedWorkspace = null
+                    refreshSignal.tryEmit(Unit)
                 }
-                refreshSignal.tryEmit(Unit)
                 SupabasePasswordChangeResult(success = true, newToken = res.token)
             } else {
                 SupabasePasswordChangeResult(false, errorMessage = "Failed to update password.")
@@ -1017,16 +1015,19 @@ class SupabaseLogService(
         }
 
         val token = getActiveToken()
+        val isolated = inIsolatedScope.get() == true
         if (token.isNullOrBlank()) {
             val msg = "No active Supabase session. Sign out and sign in with Supabase to load cloud logs."
-            _workspaceError.value = msg
-            _connectionStatus.value = SupabaseConnectionStatus.SessionRequired(msg)
+            if (!isolated) {
+                _workspaceError.value = msg
+                _connectionStatus.value = SupabaseConnectionStatus.SessionRequired(msg)
+            }
             if (throwOnError) throw IllegalStateException(msg)
             return null
         }
 
         val now = System.currentTimeMillis()
-        if (!forceRefresh) {
+        if (!forceRefresh && !isolated) {
             cachedWorkspace?.let { cached ->
                 if (cached.token == token && (now - cached.fetchedAtMs) < 5000L) {
                     _workspaceError.value = null
@@ -1038,15 +1039,17 @@ class SupabaseLogService(
         return workspaceMutex.withLock {
             if (networkAvailabilityProvider?.invoke() == false) {
                 val msg = "No internet connection. Cannot reach Supabase server."
-                cachedWorkspace = null
-                _workspaceError.value = msg
-                _connectionStatus.value = SupabaseConnectionStatus.Disconnected(msg)
+                if (!isolated) {
+                    cachedWorkspace = null
+                    _workspaceError.value = msg
+                    _connectionStatus.value = SupabaseConnectionStatus.Disconnected(msg)
+                }
                 if (throwOnError) throw IllegalStateException(msg)
                 return@withLock null
             }
 
             val recheckNow = System.currentTimeMillis()
-            if (!forceRefresh) {
+            if (!forceRefresh && !isolated) {
                 cachedWorkspace?.let { cached ->
                     if (cached.token == token && (recheckNow - cached.fetchedAtMs) < 5000L) {
                         _workspaceError.value = null
@@ -1069,16 +1072,18 @@ class SupabaseLogService(
                     page++
                 }
                 val combined = firstPage.copy(logs = allLogs.distinctBy { it.id })
-                cachedWorkspace = CachedWorkspace(
-                    token = token,
-                    userId = userId,
-                    snapshot = combined,
-                    fetchedAtMs = System.currentTimeMillis()
-                )
-                _workspaceError.value = null
-                val currentConn = _connectionStatus.value
-                if (currentConn !is SupabaseConnectionStatus.Connected) {
-                    _connectionStatus.value = SupabaseConnectionStatus.Connected(null)
+                if (!isolated) {
+                    cachedWorkspace = CachedWorkspace(
+                        token = token,
+                        userId = userId,
+                        snapshot = combined,
+                        fetchedAtMs = System.currentTimeMillis()
+                    )
+                    _workspaceError.value = null
+                    val currentConn = _connectionStatus.value
+                    if (currentConn !is SupabaseConnectionStatus.Connected) {
+                        _connectionStatus.value = SupabaseConnectionStatus.Connected(null)
+                    }
                 }
                 combined
             } catch (e: Exception) {
@@ -1086,11 +1091,13 @@ class SupabaseLogService(
                 val raw = e.localizedMessage ?: e.message ?: ""
                 val msg = formatSupabaseError(e, "lb_get_workspace")
                 handleSessionUnauthorizedIfNeeded(e)
-                _workspaceError.value = msg
-                _connectionStatus.value = if (isSessionUnauthorizedError(raw) || !hasActiveSession()) {
-                    SupabaseConnectionStatus.SessionRequired(msg)
-                } else {
-                    SupabaseConnectionStatus.Disconnected(msg)
+                if (!isolated) {
+                    _workspaceError.value = msg
+                    _connectionStatus.value = if (isSessionUnauthorizedError(raw) || !hasActiveSession()) {
+                        SupabaseConnectionStatus.SessionRequired(msg)
+                    } else {
+                        SupabaseConnectionStatus.Disconnected(msg)
+                    }
                 }
                 if (throwOnError) throw IllegalStateException(msg, e)
                 null
@@ -1501,7 +1508,33 @@ class SupabaseLogService(
         val usedTags = linkedSetOf<String>()
         val preview = mutableListOf<SupabaseImportPreviewItem>()
 
+        val preImportCategoryNames = workspace?.categories
+            ?.map { it.name.trim().lowercase() }
+            ?.toSet() ?: emptySet()
+        val preImportTagNames = workspace?.tags
+            ?.map { it.name.trim().lowercase() }
+            ?.toSet() ?: emptySet()
+
         if (candidateRecords.isNotEmpty()) {
+            val desiredCategoryColors = linkedMapOf<String, String>()
+            val desiredTagColors = linkedMapOf<String, String>()
+            for (entry in candidateRecords) {
+                val catName = entry.categoryName
+                    ?.takeIf { it.isNotBlank() && !it.equals("Uncategorized", ignoreCase = true) }
+                    ?: entry.categoryId?.let { categoryNamesById[it] }
+                val catColor = entry.categoryColor?.trim()?.takeIf { it.isNotEmpty() }
+                if (!catName.isNullOrBlank() && catColor != null) {
+                    desiredCategoryColors.putIfAbsent(catName.trim().lowercase(), catColor)
+                }
+                entry.tagColors.forEach { (rawTagName, rawColor) ->
+                    val cleanName = rawTagName.trim().removePrefix("#").trim().lowercase()
+                    val cleanColor = rawColor.trim()
+                    if (cleanName.isNotEmpty() && cleanColor.isNotEmpty()) {
+                        desiredTagColors.putIfAbsent(cleanName, cleanColor)
+                    }
+                }
+            }
+
             candidateRecords.chunked(500).forEach { chunk ->
                 val payload: JsonArray = buildJsonArray {
                     chunk.forEach { entry ->
@@ -1534,6 +1567,30 @@ class SupabaseLogService(
                 totalSkipped += res.skipped
                 totalFailed += res.failed
                 errors.addAll(res.errors)
+            }
+
+            if (totalImported > 0 && (desiredCategoryColors.isNotEmpty() || desiredTagColors.isNotEmpty())) {
+                runCatching {
+                    val refreshed = fetchWorkspaceSnapshot("", forceRefresh = true)
+                    refreshed?.categories?.forEach { catDto ->
+                        val key = catDto.name.trim().lowercase()
+                        val desiredColor = desiredCategoryColors[key]
+                        if (desiredColor != null && key !in preImportCategoryNames && !catDto.color.equals(desiredColor, ignoreCase = true)) {
+                            runCatching {
+                                updateCategory(Category(id = catDto.id, userId = "", name = catDto.name, color = desiredColor))
+                            }
+                        }
+                    }
+                    refreshed?.tags?.forEach { tagDto ->
+                        val key = tagDto.name.trim().lowercase()
+                        val desiredColor = desiredTagColors[key]
+                        if (desiredColor != null && key !in preImportTagNames && !tagDto.color.equals(desiredColor, ignoreCase = true)) {
+                            runCatching {
+                                updateTag(Tag(id = tagDto.id, userId = "", name = tagDto.name, color = desiredColor))
+                            }
+                        }
+                    }
+                }
             }
 
             for (entry in candidateRecords) {

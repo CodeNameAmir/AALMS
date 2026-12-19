@@ -65,6 +65,7 @@ class KtorSupabaseHttpTransport : SupabaseHttpTransport {
         headers: Map<String, String>,
         jsonBody: String
     ): HttpResponseData {
+        requireHttpsUrl(url)
         var lastException: Exception? = null
         repeat(2) { attempt ->
             try {
@@ -92,6 +93,19 @@ class KtorSupabaseHttpTransport : SupabaseHttpTransport {
             }
         }
         throw lastException ?: IOException("Request failed")
+    }
+}
+
+internal fun requireHttpsUrl(url: String) {
+    val parsed = try {
+        java.net.URI(url.trim())
+    } catch (_: Exception) {
+        throw SecurityException("Refusing invalid Supabase request URL")
+    }
+    val scheme = parsed.scheme
+    val host = parsed.host
+    if (!scheme.equals("https", ignoreCase = true) || host.isNullOrBlank()) {
+        throw SecurityException("Refusing non-HTTPS Supabase request URL")
     }
 }
 

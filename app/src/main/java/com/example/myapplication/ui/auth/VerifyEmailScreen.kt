@@ -69,7 +69,7 @@ fun VerifyEmailForm(
     BackHandler(onBack = onBackToSignIn)
 
     var email by rememberSaveable(initialEmail) { mutableStateOf(initialEmail) }
-    var otpCode by rememberSaveable { mutableStateOf("") }
+    var otpCode by remember { mutableStateOf("") }
     var resendTurnstileToken by remember { mutableStateOf<String?>(null) }
 
     val focusManager = LocalFocusManager.current

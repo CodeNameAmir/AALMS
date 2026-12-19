@@ -3,11 +3,16 @@ package com.example.myapplication.util
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import android.webkit.MimeTypeMap
+import com.example.myapplication.BuildConfig
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.Locale
+
+class AttachmentTooLargeException(val maxBytes: Long) :
+    IllegalArgumentException("Attachment exceeds maximum allowed size of ${maxBytes / (1024L * 1024L)} MB")
 
 data class SavedAttachment(
     val fileName: String,
@@ -16,6 +21,7 @@ data class SavedAttachment(
 )
 
 object FileUtils {
+    const val MAX_ATTACHMENT_SIZE_BYTES = 10L * 1024L * 1024L // 10 MB
     private const val MAX_FILE_NAME_LENGTH = 180
     private val INVALID_FILENAME_CHARS = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F\\u007F]")
     private val LEGACY_ATTACH_REGEX = Regex("^attach_\\d+_(.+)$")
@@ -125,21 +131,47 @@ object FileUtils {
                 saveStreamToInternal(context.filesDir, originalName, input)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            if (BuildConfig.DEBUG) {
+                Log.w("FileUtils", "Failed to save attachment", e)
+            }
             null
         }
     }
 
-    fun saveStreamToInternal(directory: File, originalFileName: String?, input: InputStream): SavedAttachment {
+    fun saveStreamToInternal(
+        directory: File,
+        originalFileName: String?,
+        input: InputStream,
+        maxBytes: Long = MAX_ATTACHMENT_SIZE_BYTES
+    ): SavedAttachment {
         val cleanName = sanitizeFileName(originalFileName)
         val destFile = createUniqueFile(directory, cleanName)
-        FileOutputStream(destFile).use { output ->
-            input.copyTo(output)
+        var totalBytes = 0L
+        val buffer = ByteArray(8 * 1024)
+        try {
+            FileOutputStream(destFile).use { output ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    totalBytes += read
+                    if (totalBytes > maxBytes) {
+                        throw AttachmentTooLargeException(maxBytes)
+                    }
+                    output.write(buffer, 0, read)
+                }
+            }
+        } catch (e: Exception) {
+            try {
+                destFile.delete()
+            } catch (_: Exception) {
+                // ignore cleanup errors
+            }
+            throw e
         }
         return SavedAttachment(
             fileName = destFile.name,
             filePath = destFile.absolutePath,
-            fileSize = destFile.length()
+            fileSize = totalBytes
         )
     }
 

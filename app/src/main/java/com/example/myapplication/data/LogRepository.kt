@@ -166,11 +166,18 @@ class LogRepository(
         )
     }
 
-    private suspend fun cleanupLocalLogFiles(logId: String, legacyPath: String?, filesDir: File?) {
+    private suspend fun cleanupLocalLogFiles(logId: String, userId: String, legacyPath: String?, filesDir: File?) {
         if (filesDir == null) return
-        val attachments = logDao.getAttachmentsForLog(logId)
+        val attachments = logDao.getAttachmentsForLogAndUser(logId, userId)
         attachments.forEach { FileUtils.deleteInternalFile(filesDir, it.filePath) }
         FileUtils.deleteInternalFile(filesDir, legacyPath)
+    }
+
+    suspend fun isAttachmentOwnedByUser(fileName: String, userId: String): Boolean {
+        val cleanName = fileName.substringAfterLast('/').substringAfterLast('\\').trim()
+        if (cleanName.isEmpty() || userId.isBlank()) return false
+        return logDao.countAttachmentsOwnedByUser(userId, cleanName) > 0 ||
+            logDao.countLegacyAttachmentsOwnedByUser(userId, cleanName) > 0
     }
 
     suspend fun insertLog(
@@ -224,15 +231,27 @@ class LogRepository(
             } else {
                 log
             }
-            logDao.updateLog(syncedLog)
-            if (tagIds != null) {
-                logDao.replaceTagsForLog(syncedLog.id, tagIds, syncedLog.userId)
-            }
-            if (attachments != null) {
-                logDao.replaceAttachmentsForLog(
-                    syncedLog.id,
-                    attachments.map { it.copy(logId = syncedLog.id, userId = syncedLog.userId) }
-                )
+            val updatedRows = logDao.updateLogForUser(
+                id = syncedLog.id,
+                userId = syncedLog.userId,
+                message = syncedLog.message,
+                categoryId = syncedLog.categoryId,
+                pinned = syncedLog.pinned,
+                attachmentName = syncedLog.attachmentName,
+                attachmentPath = syncedLog.attachmentPath,
+                attachmentSize = syncedLog.attachmentSize,
+                updatedAt = syncedLog.updatedAt
+            )
+            if (updatedRows > 0) {
+                if (tagIds != null) {
+                    logDao.replaceTagsForLog(syncedLog.id, tagIds, syncedLog.userId)
+                }
+                if (attachments != null) {
+                    logDao.replaceAttachmentsForLog(
+                        syncedLog.id,
+                        attachments.map { it.copy(logId = syncedLog.id, userId = syncedLog.userId) }
+                    )
+                }
             }
         }
     }
@@ -242,8 +261,9 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.deleteLogById(log.id, log.userId)
         } else {
-            cleanupLocalLogFiles(log.id, log.attachmentPath, filesDir)
-            logDao.deleteLog(log)
+            val owned = logDao.getLogByIdForUser(log.id, log.userId) ?: return
+            cleanupLocalLogFiles(owned.id, log.userId, owned.attachmentPath, filesDir)
+            logDao.deleteLogByIdAndUser(owned.id, log.userId)
         }
     }
 
@@ -253,9 +273,9 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.deleteLogById(id, userId)
         } else {
-            logDao.getLogById(id)?.let {
-                cleanupLocalLogFiles(it.id, it.attachmentPath, filesDir)
-                logDao.deleteLog(it)
+            logDao.getLogByIdForUser(id, userId)?.let {
+                cleanupLocalLogFiles(it.id, userId, it.attachmentPath, filesDir)
+                logDao.deleteLogByIdAndUser(it.id, userId)
             }
         }
     }
@@ -265,17 +285,17 @@ class LogRepository(
         return if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.getLogById(id, userId)
         } else {
-            logDao.getLogById(id)
+            logDao.getLogByIdForUser(id, userId)
         }
     }
 
     suspend fun getCategoryById(id: String): Category? {
         val mode = userManager.databaseMode.first()
-        val userId = userManager.loggedInUserId.first() ?: ""
+        val userId = userManager.loggedInUserId.first() ?: return null
         return if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.getCategoryById(id, userId)
         } else {
-            logDao.getCategoryById(id)
+            logDao.getCategoryByIdForUser(id, userId)
         }
     }
 
@@ -285,7 +305,7 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.togglePin(id, userId)
         } else {
-            logDao.togglePin(id)
+            logDao.togglePinForUser(id, userId)
         }
     }
 
@@ -506,11 +526,17 @@ class LogRepository(
                     if (existingTag != null) {
                         existingTag.id
                     } else {
+                        val importedColor = extLog.tagColors.entries
+                            .firstOrNull { it.key.equals(cleanName, ignoreCase = true) }
+                            ?.value
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: "#64748b"
                         val newTag = Tag(
                             id = UUID.randomUUID().toString(),
                             userId = userId,
                             name = cleanName,
-                            color = "#64748b"
+                            color = importedColor
                         )
                         logDao.insertTag(newTag)
                         tags.add(newTag)
@@ -589,7 +615,7 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.updateCategory(category)
         } else {
-            logDao.updateCategory(category)
+            logDao.updateCategoryForUser(category.id, category.userId, category.name, category.color)
         }
     }
 
@@ -598,7 +624,7 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.deleteCategory(category)
         } else {
-            logDao.deleteCategory(category)
+            logDao.deleteCategoryByIdAndUser(category.id, category.userId)
         }
     }
 
@@ -618,7 +644,7 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.updateTag(tag)
         } else {
-            logDao.updateTag(tag)
+            logDao.updateTagForUser(tag.id, tag.userId, tag.name, tag.color)
         }
     }
 
@@ -627,7 +653,7 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.deleteTag(tag)
         } else {
-            logDao.deleteTag(tag)
+            logDao.deleteTagByIdAndUser(tag.id, tag.userId)
         }
     }
 
@@ -875,8 +901,18 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.updateLog(log, tagIds)
         } else {
-            logDao.updateLog(log)
-            if (tagIds != null) {
+            val updatedRows = logDao.updateLogForUser(
+                id = log.id,
+                userId = log.userId,
+                message = log.message,
+                categoryId = log.categoryId,
+                pinned = log.pinned,
+                attachmentName = log.attachmentName,
+                attachmentPath = log.attachmentPath,
+                attachmentSize = log.attachmentSize,
+                updatedAt = log.updatedAt
+            )
+            if (updatedRows > 0 && tagIds != null) {
                 logDao.replaceTagsForLog(log.id, tagIds, log.userId)
             }
         }
@@ -886,18 +922,18 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.deleteLogById(id, userId)
         } else {
-            logDao.getLogById(id)?.let {
-                cleanupLocalLogFiles(it.id, it.attachmentPath, filesDir)
-                logDao.deleteLog(it)
+            logDao.getLogByIdForUser(id, userId)?.let {
+                cleanupLocalLogFiles(it.id, userId, it.attachmentPath, filesDir)
+                logDao.deleteLogByIdAndUser(it.id, userId)
             }
         }
     }
 
-    suspend fun getAttachmentsForLogForMode(logId: String, mode: DatabaseMode): List<LogAttachment> {
+    suspend fun getAttachmentsForLogForMode(logId: String, userId: String, mode: DatabaseMode): List<LogAttachment> {
         return if (mode == DatabaseMode.SUPABASE) {
             emptyList()
         } else {
-            logDao.getAttachmentsForLog(logId)
+            logDao.getAttachmentsForLogAndUser(logId, userId)
         }
     }
 
@@ -1002,7 +1038,7 @@ class LogRepository(
         return if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.getLogById(id, userId)
         } else {
-            logDao.getLogById(id)
+            logDao.getLogByIdForUser(id, userId)
         }
     }
 
@@ -1010,7 +1046,8 @@ class LogRepository(
         return if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.getTagsForLog(logId, userId)
         } else {
-            logDao.getTagsForLog(logId)
+            val owned = logDao.getLogByIdForUser(logId, userId) ?: return emptyList()
+            logDao.getTagsForLog(owned.id)
         }
     }
 
@@ -1018,7 +1055,7 @@ class LogRepository(
         return if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.getCategoryById(id, userId)
         } else {
-            logDao.getCategoryById(id)
+            if (userId.isBlank()) null else logDao.getCategoryByIdForUser(id, userId)
         }
     }
 
@@ -1026,7 +1063,7 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.togglePin(id, userId)
         } else {
-            logDao.togglePin(id)
+            logDao.togglePinForUser(id, userId)
         }
     }
 
@@ -1044,7 +1081,7 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.updateCategory(category)
         } else {
-            logDao.updateCategory(category)
+            logDao.updateCategoryForUser(category.id, category.userId, category.name, category.color)
         }
     }
 
@@ -1052,7 +1089,7 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.deleteCategory(category)
         } else {
-            logDao.deleteCategory(category)
+            logDao.deleteCategoryByIdAndUser(category.id, category.userId)
         }
     }
 
@@ -1070,7 +1107,7 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.updateTag(tag)
         } else {
-            logDao.updateTag(tag)
+            logDao.updateTagForUser(tag.id, tag.userId, tag.name, tag.color)
         }
     }
 
@@ -1078,7 +1115,7 @@ class LogRepository(
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.deleteTag(tag)
         } else {
-            logDao.deleteTag(tag)
+            logDao.deleteTagByIdAndUser(tag.id, tag.userId)
         }
     }
 }

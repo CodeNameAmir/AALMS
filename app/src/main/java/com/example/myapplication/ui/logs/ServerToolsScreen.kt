@@ -76,6 +76,7 @@ fun ServerToolsScreen(
     val serverPort by viewModel.serverPort.collectAsState()
     val isServerRunning by LogServerService.isRunningFlow.collectAsState()
     val activeServerPort by LogServerService.activePortFlow.collectAsState()
+    val activeServerHost by LogServerService.activeHostFlow.collectAsState()
 
     var showDatabaseDialog by remember { mutableStateOf(false) }
     var showServerPortDialog by remember { mutableStateOf(false) }
@@ -310,8 +311,8 @@ fun ServerToolsScreen(
                     SectionLabel("Server & Sync")
 
                     // Live Server Card
-                    val ip = remember(isServerRunning, activeServerPort) {
-                        LogServerService.getLocalIpAddress() ?: "127.0.0.1"
+                    val ip = remember(isServerRunning, activeServerPort, activeServerHost) {
+                        LogServerService.getDisplayHost(activeServerHost)
                     }
                     Surface(
                         shape = RoundedCornerShape(16.dp),

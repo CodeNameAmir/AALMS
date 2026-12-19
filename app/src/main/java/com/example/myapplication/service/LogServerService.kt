@@ -10,7 +10,9 @@ import android.content.Intent
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.example.myapplication.BuildConfig
 import com.example.myapplication.LogApplication
 import com.example.myapplication.MainActivity
 import com.example.myapplication.data.LogWithCategory
@@ -24,10 +26,12 @@ import com.example.myapplication.data.model.Tag
 import com.example.myapplication.data.model.User
 import com.example.myapplication.data.supabase.SupabaseLoginResult
 import com.example.myapplication.data.supabase.SupabaseManager
+import com.example.myapplication.util.AttachmentTooLargeException
 import com.example.myapplication.util.FileUtils
-import com.example.myapplication.util.SavedAttachment
 import com.example.myapplication.util.ImportExportUtils
+import com.example.myapplication.util.ImportPayloadTooLargeException
 import com.example.myapplication.util.PasswordUtils
+import com.example.myapplication.util.SavedAttachment
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import io.ktor.http.ContentDisposition
@@ -46,29 +50,26 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.origin
 import io.ktor.server.request.contentType
 import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveMultipart
+import io.ktor.server.request.receiveStream
 import io.ktor.server.request.receiveText
-import io.ktor.server.request.uri
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondFile
 import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
-import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
-import io.ktor.util.AttributeKey
-import io.ktor.server.sessions.Sessions
 import io.ktor.server.sessions.clear
-import io.ktor.server.sessions.cookie
 import io.ktor.server.sessions.get
 import io.ktor.server.sessions.sessions
 import io.ktor.server.sessions.set
@@ -107,7 +108,8 @@ data class WebSession(
     val username: String = "",
     val supabaseToken: String = "",
     val localUserId: String? = null,
-    val supabaseUserId: String? = null
+    val supabaseUserId: String? = null,
+    val isApiToken: Boolean = false
 )
 
 @Serializable
@@ -390,13 +392,19 @@ data class ExportCategoryItem(
 )
 
 @Serializable
+data class ExportTagItem(
+    val id: String,
+    val name: String,
+    val color: String
+)
+
+@Serializable
 data class ExportJsonPayload(
     val exported_at: String,
     val categories: List<ExportCategoryItem>,
+    val tags: List<ExportTagItem> = emptyList(),
     val logs: List<ExternalLogEntry>
 )
-
-private val ResolvedWebSessionKey = AttributeKey<WebSession>("ResolvedWebSession")
 
 private fun ApplicationCall.resolvedSession(): WebSession? {
     return attributes.getOrNull(ResolvedWebSessionKey) ?: sessions.get<WebSession>()
@@ -425,14 +433,28 @@ class LogServerService : Service() {
         const val ACTION_STOP = "STOP_SERVER"
         const val ACTION_RESTART = "RESTART_SERVER"
         const val EXTRA_PORT = "EXTRA_PORT"
+        const val BIND_LOCALHOST = "127.0.0.1"
+        const val BIND_ALL_INTERFACES = "0.0.0.0"
         const val DEFAULT_PORT = 8080
         const val MIN_PORT = 1024
         const val MAX_PORT = 65535
         const val NOTIFICATION_ID = 101
         const val CHANNEL_ID = "log_server_channel"
+        private const val TAG = "LogServerService"
+        private const val DASHBOARD_CSP =
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        private const val LOGIN_CSP =
+            "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+
+        private fun logDebugError(message: String, error: Throwable) {
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, message, error)
+            }
+        }
 
         var isRunning = false
         var activePort = DEFAULT_PORT
+        var activeHost = BIND_ALL_INTERFACES
 
         private val _isRunningFlow = MutableStateFlow(false)
         val isRunningFlow: StateFlow<Boolean> = _isRunningFlow.asStateFlow()
@@ -440,11 +462,22 @@ class LogServerService : Service() {
         private val _activePortFlow = MutableStateFlow(DEFAULT_PORT)
         val activePortFlow: StateFlow<Int> = _activePortFlow.asStateFlow()
 
+        private val _activeHostFlow = MutableStateFlow(BIND_ALL_INTERFACES)
+        val activeHostFlow: StateFlow<String> = _activeHostFlow.asStateFlow()
+
         private val _serverErrorFlow = MutableStateFlow<String?>(null)
         val serverErrorFlow: StateFlow<String?> = _serverErrorFlow.asStateFlow()
 
         fun clearServerError() {
             _serverErrorFlow.value = null
+        }
+
+        fun getDisplayHost(bindHost: String = activeHost): String {
+            return if (bindHost == BIND_ALL_INTERFACES) {
+                getLocalIpAddress() ?: BIND_LOCALHOST
+            } else {
+                BIND_LOCALHOST
+            }
         }
 
         fun getLocalIpAddress(): String? {
@@ -461,7 +494,7 @@ class LogServerService : Service() {
                     }
                 }
             } catch (ex: Exception) {
-                ex.printStackTrace()
+                logDebugError("Failed to enumerate network interfaces", ex)
             }
             return null
         }
@@ -525,7 +558,10 @@ class LogServerService : Service() {
         )
     }
 
-    private fun startServer(requestedPort: Int? = null, forceRestart: Boolean = false) {
+    private fun startServer(
+        requestedPort: Int? = null,
+        forceRestart: Boolean = false
+    ) {
         val logApp = application as LogApplication
         val repository = logApp.repository
         val logDao = logApp.database.logDao()
@@ -560,7 +596,7 @@ class LogServerService : Service() {
             }
             val tags = repository.getTagsForLogForMode(log.id, userId, mode)
             val storedAttachments = if (mode == DatabaseMode.LOCAL) {
-                repository.getAttachmentsForLogForMode(log.id, mode)
+                repository.getAttachmentsForLogForMode(log.id, userId, mode)
             } else {
                 emptyList()
             }
@@ -619,6 +655,10 @@ class LogServerService : Service() {
                         DEFAULT_PORT
                     }
 
+                val bindHost = BIND_ALL_INTERFACES
+                val loginRateLimiter = InMemoryRateLimiter(maxAttempts = 10, windowMs = 60_000L)
+                val signupRateLimiter = InMemoryRateLimiter(maxAttempts = 5, windowMs = 300_000L)
+
                 if (server != null) {
                     try {
                         server?.stop(300, 600)
@@ -643,68 +683,28 @@ class LogServerService : Service() {
                 _serverErrorFlow.value = null
 
                 try {
-                    server = embeddedServer(CIO, port = resolvedPort, host = "0.0.0.0") {
+                    server = embeddedServer(CIO, port = resolvedPort, host = bindHost) {
                     install(ContentNegotiation) {
                         json(Json {
                             prettyPrint = true
                             encodeDefaults = true
                             ignoreUnknownKeys = true
-                            isLenient = true
+                            isLenient = false
                         })
                     }
                     install(SSE)
-                    install(Sessions) {
-                        cookie<WebSession>("WEB_SESSION") {
-                            cookie.path = "/"
-                            cookie.maxAgeInSeconds = 3600 * 24 * 7
-                            cookie.httpOnly = true
-                            cookie.secure = false
+                    installWebServerSessions()
+                    installWebServerAuthInterceptor { rawToken ->
+                        val matched = logApp.userManager.authenticateLocalApiToken(rawToken)
+                        matched?.let {
+                            val owner = logDao.getUserById(it.userId)
+                            AuthenticatedApiTokenOwner(
+                                userId = it.userId,
+                                username = owner?.username ?: "api"
+                            )
                         }
                     }
                     routing {
-                        intercept(ApplicationCallPipeline.Plugins) {
-                            var session = call.sessions.get<WebSession>()
-                            val path = call.request.uri
-
-                            val isAuthPath = path.startsWith("/api/login") ||
-                                path.startsWith("/api/signup") ||
-                                path == "/api/config" ||
-                                path == "/api/health" ||
-                                path == "/login" ||
-                                path.startsWith("/static")
-
-                            if (session == null && path.startsWith("/api") && !isAuthPath) {
-                                val authHeader = call.request.header(HttpHeaders.Authorization)
-                                val bearer = authHeader
-                                    ?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }
-                                    ?.substring(7)
-                                    ?.trim()
-                                val apiKeyHeader = call.request.header("X-API-Key")?.trim()
-                                val rawToken = bearer ?: apiKeyHeader
-                                if (!rawToken.isNullOrBlank()) {
-                                    val matched = logApp.userManager.authenticateLocalApiToken(rawToken)
-                                    if (matched != null) {
-                                        val owner = logDao.getUserById(matched.userId)
-                                        session = WebSession(
-                                            userId = matched.userId,
-                                            databaseMode = DatabaseMode.LOCAL.name,
-                                            username = owner?.username ?: "api",
-                                            localUserId = matched.userId
-                                        )
-                                        call.attributes.put(ResolvedWebSessionKey, session)
-                                    }
-                                }
-                            }
-
-                            if (session == null && !isAuthPath && path != "/" && path != "/index.html") {
-                                if (path.startsWith("/api")) {
-                                    call.respond(HttpStatusCode.Unauthorized, ErrorResponse("unauthorized"))
-                                } else {
-                                    call.respondRedirect("/login")
-                                }
-                                return@intercept finish()
-                            }
-                        }
 
                         suspend fun serveDashboardHtml(call: ApplicationCall) {
                             val session = call.sessions.get<WebSession>()
@@ -713,10 +713,13 @@ class LogServerService : Service() {
                             } else {
                                 try {
                                     val html = assets.open("web/index.html").bufferedReader().use { it.readText() }
+                                    call.response.header("Content-Security-Policy", DASHBOARD_CSP)
+                                    call.response.header("X-Content-Type-Options", "nosniff")
                                     call.respondText(html, ContentType.Text.Html)
                                 } catch (e: Exception) {
+                                    logDebugError("Failed to load index.html", e)
                                     call.respondText(
-                                        "Error loading index.html: ${e.message}",
+                                        "Unable to load dashboard page.",
                                         status = HttpStatusCode.InternalServerError
                                     )
                                 }
@@ -729,10 +732,13 @@ class LogServerService : Service() {
                         get("/login") {
                             try {
                                 val html = assets.open("web/login.html").bufferedReader().use { it.readText() }
+                                call.response.header("Content-Security-Policy", LOGIN_CSP)
+                                call.response.header("X-Content-Type-Options", "nosniff")
                                 call.respondText(html, ContentType.Text.Html)
                             } catch (e: Exception) {
+                                logDebugError("Failed to load login.html", e)
                                 call.respondText(
-                                    "Error loading login.html: ${e.message}",
+                                    "Unable to load login page.",
                                     status = HttpStatusCode.InternalServerError
                                 )
                             }
@@ -765,13 +771,28 @@ class LogServerService : Service() {
                         }
 
                         get("/uploads/{name}") {
+                            val session = call.resolvedSession() ?: return@get call.respond(HttpStatusCode.Unauthorized)
+                            val mode = try {
+                                DatabaseMode.valueOf(session.databaseMode)
+                            } catch (_: Exception) {
+                                DatabaseMode.LOCAL
+                            }
+                            if (mode != DatabaseMode.LOCAL) {
+                                call.respond(HttpStatusCode.NotFound)
+                                return@get
+                            }
                             val rawName = call.parameters["name"] ?: return@get call.respond(HttpStatusCode.BadRequest)
                             val safeName = File(rawName).name
+                            if (safeName.isBlank() || !repository.isAttachmentOwnedByUser(safeName, session.userId)) {
+                                call.respond(HttpStatusCode.NotFound)
+                                return@get
+                            }
                             val file = File(filesDir, safeName)
                             val basePath = filesDir.canonicalFile.toPath()
                             val targetPath = file.canonicalFile.toPath()
                             if (targetPath.startsWith(basePath) && file.exists() && file.isFile) {
                                 val originalName = FileUtils.resolveLegacyDisplayName(safeName)
+                                call.response.header("X-Content-Type-Options", "nosniff")
                                 call.response.header(
                                     HttpHeaders.ContentDisposition,
                                     ContentDisposition.Attachment
@@ -794,6 +815,14 @@ class LogServerService : Service() {
 
                             post("/login") {
                                 try {
+                                    val clientKey = call.request.origin.remoteHost.ifBlank { "unknown" }
+                                    if (!loginRateLimiter.tryAcquire(clientKey)) {
+                                        call.respond(
+                                            HttpStatusCode.TooManyRequests,
+                                            ErrorResponse("Too many login attempts. Please wait a minute and try again.")
+                                        )
+                                        return@post
+                                    }
                                     val params = call.receive<Map<String, String>>()
                                     val username = params["username"]?.trim() ?: ""
                                     val password = params["password"] ?: ""
@@ -828,28 +857,19 @@ class LogServerService : Service() {
                                             )
                                             return@post
                                         }
-                                        when (val result = repository.supabaseLogService.login(username, password)) {
+                                        when (val result = repository.supabaseLogService.login(username, password, persistToClientSession = false)) {
                                             is SupabaseLoginResult.Success -> {
                                                 val remoteUser = result.user
-                                                val byId = logDao.getUserById(remoteUser.id)
-                                                val byName = logDao.getUserByUsername(remoteUser.username)
-                                                if (byId != null) {
-                                                    logDao.updateUser(remoteUser.copy(passwordHash = byId.passwordHash))
-                                                } else if (byName == null) {
-                                                    logDao.insertUser(remoteUser)
-                                                }
-                                                repository.supabaseLogService.setSessionToken(result.sessionToken)
-                                                val resolvedLocalId = repository.userManager.resolveLocalUserId(
-                                                    preferredUsername = remoteUser.username,
-                                                    fallbackUserId = remoteUser.id
-                                                )
+                                                // Keep Supabase web sessions strictly isolated from the Android app singleton
+                                                // and from Local SQLite accounts on this device.
+                                                loginRateLimiter.reset(clientKey)
                                                 call.sessions.set(
                                                     WebSession(
                                                         userId = remoteUser.id,
                                                         databaseMode = DatabaseMode.SUPABASE.name,
                                                         username = remoteUser.username,
                                                         supabaseToken = result.sessionToken,
-                                                        localUserId = resolvedLocalId,
+                                                        localUserId = null,
                                                         supabaseUserId = remoteUser.id
                                                     )
                                                 )
@@ -870,6 +890,7 @@ class LogServerService : Service() {
                                         }
                                     if (localUser != null && PasswordUtils.checkPassword(password, localUser.passwordHash)) {
                                         seedLocalDefaultsIfEmpty(localUser.id)
+                                        loginRateLimiter.reset(clientKey)
                                         call.sessions.set(
                                             WebSession(
                                                 userId = localUser.id,
@@ -883,12 +904,21 @@ class LogServerService : Service() {
                                         call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Invalid credentials"))
                                     }
                                 } catch (e: Exception) {
-                                    call.respond(HttpStatusCode.InternalServerError, ErrorResponse(e.message ?: "Login error"))
+                                    logDebugError("Web login error", e)
+                                    call.respond(HttpStatusCode.InternalServerError, ErrorResponse("Login failed. Please try again."))
                                 }
                             }
 
                             post("/signup") {
                                 try {
+                                    val clientKey = call.request.origin.remoteHost.ifBlank { "unknown" }
+                                    if (!signupRateLimiter.tryAcquire(clientKey)) {
+                                        call.respond(
+                                            HttpStatusCode.TooManyRequests,
+                                            ErrorResponse("Too many sign-up attempts. Please try again later.")
+                                        )
+                                        return@post
+                                    }
                                     val params = call.receive<Map<String, String>>()
                                     val dbType = params["db_type"]?.trim()?.lowercase() ?: "postgres"
                                     if (dbType != "local" && dbType != "sqlite") {
@@ -901,6 +931,16 @@ class LogServerService : Service() {
 
                                     val username = params["username"]?.trim() ?: ""
                                     val password = params["password"] ?: ""
+                                    val (signupAllowed, signupDenyMsg) = isLocalSignupAllowed(
+                                        username = username
+                                    )
+                                    if (!signupAllowed) {
+                                        call.respond(
+                                            HttpStatusCode.Forbidden,
+                                            ErrorResponse(signupDenyMsg ?: "Sign up is not permitted.")
+                                        )
+                                        return@post
+                                    }
                                     if (username.length < 2 || username.length > 64) {
                                         call.respond(
                                             HttpStatusCode.BadRequest,
@@ -955,14 +995,15 @@ class LogServerService : Service() {
                                         )
                                     )
                                 } catch (e: Exception) {
+                                    logDebugError("Web sign-up error", e)
                                     call.respond(
                                         HttpStatusCode.InternalServerError,
-                                        ErrorResponse(e.message ?: "Sign up error")
+                                        ErrorResponse("Sign up failed. Please try again.")
                                     )
                                 }
                             }
 
-                            authenticateSession {
+                            run {
                                 fun getCurrentMode(session: WebSession): DatabaseMode {
                                     return try {
                                         DatabaseMode.valueOf(session.databaseMode)
@@ -972,10 +1013,45 @@ class LogServerService : Service() {
                                 }
 
                                 suspend fun <T> withSupabaseSession(session: WebSession, block: suspend () -> T): T {
-                                    return repository.supabaseLogService.withSessionToken(
-                                        session.supabaseToken.ifBlank { null },
+                                    return repository.supabaseLogService.withIsolatedSessionToken(
+                                        session.supabaseToken,
                                         block
                                     )
+                                }
+
+                                suspend fun <T> withSessionScope(
+                                    session: WebSession,
+                                    mode: DatabaseMode,
+                                    block: suspend () -> T
+                                ): T {
+                                    return if (mode == DatabaseMode.SUPABASE) {
+                                        repository.supabaseLogService.withIsolatedSessionToken(
+                                            session.supabaseToken,
+                                            block
+                                        )
+                                    } else {
+                                        // Local SQLite routes never need a Supabase token, and stay isolated
+                                        // from the Android app's singleton Supabase session.
+                                        repository.supabaseLogService.withLocalIsolationScope(block)
+                                    }
+                                }
+
+                                suspend fun respondMutationError(call: ApplicationCall, label: String, error: Exception) {
+                                    logDebugError(label, error)
+                                    val msg = error.message.orEmpty()
+                                    when {
+                                        msg.contains("UNAUTHORIZED", ignoreCase = true) ->
+                                            call.respond(
+                                                HttpStatusCode.Unauthorized,
+                                                ErrorResponse("Session expired or unauthorized. Please sign in again.")
+                                            )
+                                        error is io.ktor.server.plugins.BadRequestException ||
+                                            error is kotlinx.serialization.SerializationException ||
+                                            error is IllegalArgumentException ->
+                                            call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid request payload."))
+                                        else ->
+                                            call.respond(HttpStatusCode.InternalServerError, ErrorResponse("$label. Please try again."))
+                                    }
                                 }
 
                                 suspend fun resolveSessionUser(session: WebSession): User? {
@@ -1042,7 +1118,7 @@ class LogServerService : Service() {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     try {
-                                        val response = withSupabaseSession(session) {
+                                        val response = withSessionScope(session, mode) {
                                             if (mode == DatabaseMode.SUPABASE) {
                                                 repository.ensureSupabaseWorkspaceReachable(session.userId)
                                             }
@@ -1097,9 +1173,10 @@ class LogServerService : Service() {
                                         }
                                         call.respond(response)
                                     } catch (e: Exception) {
+                                        logDebugError("Web bootstrap failed", e)
                                         call.respond(
                                             HttpStatusCode.ServiceUnavailable,
-                                            ErrorResponse(e.message ?: "Cannot reach workspace server.")
+                                            ErrorResponse("Cannot reach workspace server.")
                                         )
                                     }
                                 }
@@ -1116,6 +1193,9 @@ class LogServerService : Service() {
                                 suspend fun resolveSupabaseConnectionInfo(session: WebSession): Pair<String, String?> {
                                     if (!SupabaseManager.isConfigured()) {
                                         return "not_configured" to "Supabase is not configured. Set SUPABASE_KEY in Secrets panel."
+                                    }
+                                    if (session.supabaseToken.isBlank()) {
+                                        return "session_required" to "Sign out and sign in with Supabase mode to establish a cloud session."
                                     }
                                     val status = withSupabaseSession(session) {
                                         repository.testSupabaseConnection()
@@ -1162,6 +1242,13 @@ class LogServerService : Service() {
                                         return@post
                                     }
                                     if (targetMode == DatabaseMode.SUPABASE) {
+                                        if (session.supabaseToken.isBlank()) {
+                                            call.respond(
+                                                HttpStatusCode.Unauthorized,
+                                                ErrorResponse("Please sign out and sign in with Supabase mode first to establish a secure cloud session.")
+                                            )
+                                            return@post
+                                        }
                                         val connStatus = withSupabaseSession(session) {
                                             repository.testSupabaseConnection()
                                         }
@@ -1198,23 +1285,24 @@ class LogServerService : Service() {
                                         }
                                     }
                                     val updatedSession = if (targetMode == DatabaseMode.LOCAL) {
-                                        val localId = session.localUserId
-                                            ?: repository.userManager.resolveLocalUserId(
-                                                preferredUsername = session.username,
-                                                fallbackUserId = session.userId
+                                        val localId = session.localUserId?.takeIf { it.isNotBlank() }
+                                        if (localId == null) {
+                                            call.respond(
+                                                HttpStatusCode.Forbidden,
+                                                ErrorResponse("Please sign in with Local SQLite mode to access local data.")
                                             )
-                                            ?: session.userId
+                                            return@post
+                                        }
                                         val localUser = logDao.getUserById(localId)
                                         seedLocalDefaultsIfEmpty(localId)
                                         session.copy(
                                             userId = localId,
                                             databaseMode = targetMode.name,
                                             username = localUser?.username ?: session.username,
-                                            localUserId = localId,
-                                            supabaseUserId = session.supabaseUserId ?: if (getCurrentMode(session) == DatabaseMode.SUPABASE) session.userId else null
+                                            localUserId = localId
                                         )
                                     } else {
-                                        val supaId = session.supabaseUserId ?: session.userId
+                                        val supaId = session.supabaseUserId?.takeIf { it.isNotBlank() } ?: session.userId
                                         session.copy(
                                             userId = supaId,
                                             databaseMode = targetMode.name,
@@ -1222,11 +1310,6 @@ class LogServerService : Service() {
                                         )
                                     }
                                     call.sessions.set(updatedSession)
-                                    try {
-                                        repository.switchDatabaseMode(targetMode)
-                                    } catch (_: Exception) {
-                                        // non-fatal
-                                    }
                                     val (st, msg) = if (targetMode == DatabaseMode.SUPABASE) {
                                         "connected" to "Connected"
                                     } else {
@@ -1244,11 +1327,16 @@ class LogServerService : Service() {
 
                                 post("/sync") {
                                     val session = call.resolvedSession()!!
+                                    if (session.supabaseToken.isBlank() || session.localUserId.isNullOrBlank()) {
+                                        call.respond(
+                                            HttpStatusCode.Unauthorized,
+                                            ErrorResponse("Cross-database sync requires both an isolated Local SQLite and Supabase session.")
+                                        )
+                                        return@post
+                                    }
                                     val direction = call.request.queryParameters["direction"] ?: "local_to_supabase"
                                     val cloudUserId = session.supabaseUserId ?: session.userId
                                     val localUserId = session.localUserId
-                                        ?: repository.userManager.resolveLocalUserId(session.username, session.userId)
-                                        ?: session.userId
                                     try {
                                         val count = withSupabaseSession(session) {
                                             when (direction) {
@@ -1266,9 +1354,10 @@ class LogServerService : Service() {
                                             )
                                         )
                                     } catch (e: Exception) {
+                                        logDebugError("Web sync failed", e)
                                         call.respond(
                                             HttpStatusCode.InternalServerError,
-                                            ErrorResponse(e.message ?: "Sync failed")
+                                            ErrorResponse("Sync failed. Please try again.")
                                         )
                                     }
                                 }
@@ -1411,20 +1500,42 @@ class LogServerService : Service() {
                                     }
 
                                     val contents = mutableListOf<String>()
-                                    if (isMultipart) {
-                                        val multipart = call.receiveMultipart()
-                                        multipart.forEachPart { part ->
-                                            if (part is PartData.FileItem) {
-                                                val bytes = part.streamProvider().readBytes()
-                                                contents.add(String(bytes))
+                                    try {
+                                        if (isMultipart) {
+                                            var totalBytes = 0
+                                            val multipart = call.receiveMultipart()
+                                            multipart.forEachPart { part ->
+                                                try {
+                                                    if (part is PartData.FileItem) {
+                                                        val remaining = ImportExportUtils.MAX_IMPORT_SIZE_BYTES - totalBytes
+                                                        if (remaining <= 0) {
+                                                            throw ImportPayloadTooLargeException(ImportExportUtils.MAX_IMPORT_SIZE_BYTES)
+                                                        }
+                                                        val text = part.streamProvider().use { input ->
+                                                            ImportExportUtils.readUtf8WithLimit(input, remaining)
+                                                        }
+                                                        totalBytes += text.toByteArray(Charsets.UTF_8).size
+                                                        contents.add(text)
+                                                    }
+                                                } finally {
+                                                    part.dispose()
+                                                }
                                             }
-                                            part.dispose()
+                                        } else {
+                                            val rawBody = call.receiveStream().use { input ->
+                                                ImportExportUtils.readUtf8WithLimit(input, ImportExportUtils.MAX_IMPORT_SIZE_BYTES)
+                                            }
+                                            if (rawBody.isNotBlank()) {
+                                                contents.add(rawBody)
+                                            }
                                         }
-                                    } else {
-                                        val rawBody = call.receiveText()
-                                        if (rawBody.isNotBlank()) {
-                                            contents.add(rawBody)
-                                        }
+                                    } catch (_: ImportPayloadTooLargeException) {
+                                        val limitMb = ImportExportUtils.MAX_IMPORT_SIZE_BYTES / (1024 * 1024)
+                                        call.respond(
+                                            HttpStatusCode.PayloadTooLarge,
+                                            ErrorResponse("Import payload exceeds the $limitMb MB limit.")
+                                        )
+                                        return@post
                                     }
 
                                     if (contents.isEmpty()) {
@@ -1442,7 +1553,7 @@ class LogServerService : Service() {
                                     val previewRecords = mutableListOf<ImportedPreviewRecord>()
                                     val errors = mutableListOf<String>()
 
-                                    withSupabaseSession(session) {
+                                    withSessionScope(session, mode) {
                                         for (content in contents) {
                                             try {
                                                 val externalLogs = when (format) {
@@ -1490,9 +1601,14 @@ class LogServerService : Service() {
                                                         }
                                                     }
                                                 }
-                                            } catch (e: Exception) {
+                                            } catch (_: ImportPayloadTooLargeException) {
                                                 totalFailed++
-                                                errors.add(e.message ?: "Import error")
+                                                val limitMb = ImportExportUtils.MAX_IMPORT_SIZE_BYTES / (1024 * 1024)
+                                                errors.add("Import payload exceeds the $limitMb MB limit.")
+                                            } catch (e: Exception) {
+                                                logDebugError("Web import failed", e)
+                                                totalFailed++
+                                                errors.add("Import error")
                                             }
                                         }
                                     }
@@ -1524,7 +1640,7 @@ class LogServerService : Service() {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     try {
-                                        val cats = withSupabaseSession(session) {
+                                        val cats = withSessionScope(session, mode) {
                                             if (mode == DatabaseMode.SUPABASE) {
                                                 repository.ensureSupabaseWorkspaceReachable(session.userId)
                                             }
@@ -1544,9 +1660,10 @@ class LogServerService : Service() {
                                         }
                                         call.respond(cats)
                                     } catch (e: Exception) {
+                                        logDebugError("Web categories load failed", e)
                                         call.respond(
                                             HttpStatusCode.ServiceUnavailable,
-                                            ErrorResponse(e.message ?: "Cannot reach Supabase server.")
+                                            ErrorResponse("Cannot reach Supabase server.")
                                         )
                                     }
                                 }
@@ -1554,67 +1671,75 @@ class LogServerService : Service() {
                                 post("/categories") {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
-                                    val req = call.receive<CategoryCreateRequest>()
-                                    if (req.name.isBlank()) {
-                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Name is required"))
-                                        return@post
-                                    }
-                                    val cat = Category(
-                                        userId = session.userId,
-                                        name = req.name.trim(),
-                                        color = req.color.ifBlank { "#3b82f6" }
-                                    )
-                                    val id = withSupabaseSession(session) {
-                                        repository.insertCategoryForMode(cat, mode)
-                                    }
-                                    emitWorkspaceEvent(session.userId, "category.created")
-                                    val saved = cat.copy(id = id)
-                                    call.respond(
-                                        HttpStatusCode.Created,
-                                        CategoryApiResponse(
-                                            id = saved.id,
-                                            user_id = saved.userId,
-                                            name = saved.name,
-                                            color = saved.color,
-                                            created_at = formatIsoUtc(saved.createdAt),
-                                            log_count = 0
+                                    try {
+                                        val req = call.receive<CategoryCreateRequest>()
+                                        if (req.name.isBlank()) {
+                                            call.respond(HttpStatusCode.BadRequest, ErrorResponse("Name is required"))
+                                            return@post
+                                        }
+                                        val cat = Category(
+                                            userId = session.userId,
+                                            name = req.name.trim(),
+                                            color = req.color.ifBlank { "#3b82f6" }
                                         )
-                                    )
+                                        val id = withSessionScope(session, mode) {
+                                            repository.insertCategoryForMode(cat, mode)
+                                        }
+                                        emitWorkspaceEvent(session.userId, "category.created")
+                                        val saved = cat.copy(id = id)
+                                        call.respond(
+                                            HttpStatusCode.Created,
+                                            CategoryApiResponse(
+                                                id = saved.id,
+                                                user_id = saved.userId,
+                                                name = saved.name,
+                                                color = saved.color,
+                                                created_at = formatIsoUtc(saved.createdAt),
+                                                log_count = 0
+                                            )
+                                        )
+                                    } catch (e: Exception) {
+                                        respondMutationError(call, "Failed to create category", e)
+                                    }
                                 }
 
                                 put("/categories/{id}") {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@put call.respond(HttpStatusCode.BadRequest)
-                                    val req = call.receive<CategoryCreateRequest>()
-                                    if (req.name.isBlank()) {
-                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Name is required"))
-                                        return@put
-                                    }
-                                    withSupabaseSession(session) {
-                                        val existing = repository.getCategoryByIdForMode(id, mode, session.userId)
-                                        if (existing != null && (mode == DatabaseMode.SUPABASE || existing.userId == session.userId)) {
-                                            val updated = existing.copy(
-                                                name = req.name.trim(),
-                                                color = req.color.ifBlank { existing.color }
-                                            )
-                                            repository.updateCategoryForMode(updated, mode)
-                                            val counts = repository.getLogCountsByCategoryForMode(session.userId, mode).first()
-                                                .associate { it.categoryId to it.count }
-                                            emitWorkspaceEvent(session.userId, "category.updated")
-                                            call.respond(
-                                                CategoryApiResponse(
-                                                    id = updated.id,
-                                                    user_id = updated.userId,
-                                                    name = updated.name,
-                                                    color = updated.color,
-                                                    created_at = formatIsoUtc(updated.createdAt),
-                                                    log_count = counts[updated.id] ?: 0
-                                                )
-                                            )
-                                        } else {
-                                            call.respond(HttpStatusCode.NotFound, ErrorResponse("Category not found"))
+                                    try {
+                                        val req = call.receive<CategoryCreateRequest>()
+                                        if (req.name.isBlank()) {
+                                            call.respond(HttpStatusCode.BadRequest, ErrorResponse("Name is required"))
+                                            return@put
                                         }
+                                        withSessionScope(session, mode) {
+                                            val existing = repository.getCategoryByIdForMode(id, mode, session.userId)
+                                            if (existing != null && (mode == DatabaseMode.SUPABASE || existing.userId == session.userId)) {
+                                                val updated = existing.copy(
+                                                    name = req.name.trim(),
+                                                    color = req.color.ifBlank { existing.color }
+                                                )
+                                                repository.updateCategoryForMode(updated, mode)
+                                                val counts = repository.getLogCountsByCategoryForMode(session.userId, mode).first()
+                                                    .associate { it.categoryId to it.count }
+                                                emitWorkspaceEvent(session.userId, "category.updated")
+                                                call.respond(
+                                                    CategoryApiResponse(
+                                                        id = updated.id,
+                                                        user_id = updated.userId,
+                                                        name = updated.name,
+                                                        color = updated.color,
+                                                        created_at = formatIsoUtc(updated.createdAt),
+                                                        log_count = counts[updated.id] ?: 0
+                                                    )
+                                                )
+                                            } else {
+                                                call.respond(HttpStatusCode.NotFound, ErrorResponse("Category not found"))
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        respondMutationError(call, "Failed to update category", e)
                                     }
                                 }
 
@@ -1623,11 +1748,15 @@ class LogServerService : Service() {
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
                                     val cat = Category(id = id, userId = session.userId, name = "")
-                                    withSupabaseSession(session) {
-                                        repository.deleteCategoryForMode(cat, mode)
+                                    try {
+                                        withSessionScope(session, mode) {
+                                            repository.deleteCategoryForMode(cat, mode)
+                                        }
+                                        emitWorkspaceEvent(session.userId, "category.deleted")
+                                        call.respond(SuccessResponse(true))
+                                    } catch (e: Exception) {
+                                        respondMutationError(call, "Failed to delete category", e)
                                     }
-                                    emitWorkspaceEvent(session.userId, "category.deleted")
-                                    call.respond(SuccessResponse(true))
                                 }
 
                                 // --- Tags ---
@@ -1635,7 +1764,7 @@ class LogServerService : Service() {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     try {
-                                        val tags = withSupabaseSession(session) {
+                                        val tags = withSessionScope(session, mode) {
                                             if (mode == DatabaseMode.SUPABASE) {
                                                 repository.ensureSupabaseWorkspaceReachable(session.userId)
                                             }
@@ -1653,9 +1782,10 @@ class LogServerService : Service() {
                                         }
                                         call.respond(tags)
                                     } catch (e: Exception) {
+                                        logDebugError("Web tags load failed", e)
                                         call.respond(
                                             HttpStatusCode.ServiceUnavailable,
-                                            ErrorResponse(e.message ?: "Cannot reach Supabase server.")
+                                            ErrorResponse("Cannot reach Supabase server.")
                                         )
                                     }
                                 }
@@ -1663,29 +1793,33 @@ class LogServerService : Service() {
                                 post("/tags") {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
-                                    val req = call.receive<TagCreateRequest>()
-                                    if (req.name.isBlank()) {
-                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Tag name is required"))
-                                        return@post
-                                    }
-                                    withSupabaseSession(session) {
-                                        val existingTags = repository.getAllTagsForMode(session.userId, mode).first()
-                                        val duplicate = existingTags.find { it.name.equals(req.name.trim(), ignoreCase = true) }
-                                        if (duplicate != null) {
-                                            call.respond(HttpStatusCode.BadRequest, ErrorResponse("Tag already exists"))
-                                            return@withSupabaseSession
+                                    try {
+                                        val req = call.receive<TagCreateRequest>()
+                                        if (req.name.isBlank()) {
+                                            call.respond(HttpStatusCode.BadRequest, ErrorResponse("Tag name is required"))
+                                            return@post
                                         }
-                                        val tag = Tag(
-                                            userId = session.userId,
-                                            name = req.name.trim(),
-                                            color = req.color.ifBlank { "#64748b" }
-                                        )
-                                        val id = repository.insertTagForMode(tag, mode)
-                                        emitWorkspaceEvent(session.userId, "tag.created")
-                                        call.respond(
-                                            HttpStatusCode.Created,
-                                            TagApiResponse(id = id, name = tag.name, color = tag.color, log_count = 0)
-                                        )
+                                        withSessionScope(session, mode) {
+                                            val existingTags = repository.getAllTagsForMode(session.userId, mode).first()
+                                            val duplicate = existingTags.find { it.name.equals(req.name.trim(), ignoreCase = true) }
+                                            if (duplicate != null) {
+                                                call.respond(HttpStatusCode.BadRequest, ErrorResponse("Tag already exists"))
+                                                return@withSessionScope
+                                            }
+                                            val tag = Tag(
+                                                userId = session.userId,
+                                                name = req.name.trim(),
+                                                color = req.color.ifBlank { "#64748b" }
+                                            )
+                                            val id = repository.insertTagForMode(tag, mode)
+                                            emitWorkspaceEvent(session.userId, "tag.created")
+                                            call.respond(
+                                                HttpStatusCode.Created,
+                                                TagApiResponse(id = id, name = tag.name, color = tag.color, log_count = 0)
+                                            )
+                                        }
+                                    } catch (e: Exception) {
+                                        respondMutationError(call, "Failed to create tag", e)
                                     }
                                 }
 
@@ -1693,34 +1827,38 @@ class LogServerService : Service() {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@put call.respond(HttpStatusCode.BadRequest)
-                                    val req = call.receive<TagCreateRequest>()
-                                    if (req.name.isBlank()) {
-                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Tag name is required"))
-                                        return@put
-                                    }
-                                    withSupabaseSession(session) {
-                                        val existing = repository.getAllTagsForMode(session.userId, mode).first()
-                                            .find { it.id == id && (mode == DatabaseMode.SUPABASE || it.userId == session.userId) }
-                                        if (existing != null) {
-                                            val updated = existing.copy(
-                                                name = req.name.trim(),
-                                                color = req.color.ifBlank { existing.color }
-                                            )
-                                            repository.updateTagForMode(updated, mode)
-                                            val counts = repository.getLogCountsByTagForMode(session.userId, mode).first()
-                                                .associate { it.tagId to it.count }
-                                            emitWorkspaceEvent(session.userId, "tag.updated")
-                                            call.respond(
-                                                TagApiResponse(
-                                                    id = updated.id,
-                                                    name = updated.name,
-                                                    color = updated.color,
-                                                    log_count = counts[updated.id] ?: 0
-                                                )
-                                            )
-                                        } else {
-                                            call.respond(HttpStatusCode.NotFound, ErrorResponse("Tag not found"))
+                                    try {
+                                        val req = call.receive<TagCreateRequest>()
+                                        if (req.name.isBlank()) {
+                                            call.respond(HttpStatusCode.BadRequest, ErrorResponse("Tag name is required"))
+                                            return@put
                                         }
+                                        withSessionScope(session, mode) {
+                                            val existing = repository.getAllTagsForMode(session.userId, mode).first()
+                                                .find { it.id == id && (mode == DatabaseMode.SUPABASE || it.userId == session.userId) }
+                                            if (existing != null) {
+                                                val updated = existing.copy(
+                                                    name = req.name.trim(),
+                                                    color = req.color.ifBlank { existing.color }
+                                                )
+                                                repository.updateTagForMode(updated, mode)
+                                                val counts = repository.getLogCountsByTagForMode(session.userId, mode).first()
+                                                    .associate { it.tagId to it.count }
+                                                emitWorkspaceEvent(session.userId, "tag.updated")
+                                                call.respond(
+                                                    TagApiResponse(
+                                                        id = updated.id,
+                                                        name = updated.name,
+                                                        color = updated.color,
+                                                        log_count = counts[updated.id] ?: 0
+                                                    )
+                                                )
+                                            } else {
+                                                call.respond(HttpStatusCode.NotFound, ErrorResponse("Tag not found"))
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        respondMutationError(call, "Failed to update tag", e)
                                     }
                                 }
 
@@ -1729,11 +1867,15 @@ class LogServerService : Service() {
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
                                     val tag = Tag(id = id, userId = session.userId, name = "")
-                                    withSupabaseSession(session) {
-                                        repository.deleteTagForMode(tag, mode)
+                                    try {
+                                        withSessionScope(session, mode) {
+                                            repository.deleteTagForMode(tag, mode)
+                                        }
+                                        emitWorkspaceEvent(session.userId, "tag.deleted")
+                                        call.respond(SuccessResponse(true))
+                                    } catch (e: Exception) {
+                                        respondMutationError(call, "Failed to delete tag", e)
                                     }
-                                    emitWorkspaceEvent(session.userId, "tag.deleted")
-                                    call.respond(SuccessResponse(true))
                                 }
 
                                 // --- Logs ---
@@ -1782,7 +1924,7 @@ class LogServerService : Service() {
                                     val offset = call.request.queryParameters["offset"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
 
                                     try {
-                                        val allMatching = withSupabaseSession(session) {
+                                        val allMatching = withSessionScope(session, mode) {
                                             if (mode == DatabaseMode.SUPABASE) {
                                                 repository.ensureSupabaseWorkspaceReachable(session.userId)
                                             }
@@ -1807,9 +1949,10 @@ class LogServerService : Service() {
                                         val logList = sliced.map { it.toApiResponse() }
                                         call.respond(LogsListResponse(logs = logList, total = allMatching.size))
                                     } catch (e: Exception) {
+                                        logDebugError("Web logs load failed", e)
                                         call.respond(
                                             HttpStatusCode.ServiceUnavailable,
-                                            ErrorResponse(e.message ?: "Cannot reach Supabase server.")
+                                            ErrorResponse("Cannot reach Supabase server.")
                                         )
                                     }
                                 }
@@ -1826,29 +1969,33 @@ class LogServerService : Service() {
                                 post("/logs") {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
-                                    val req = call.receive<LogCreateRequest>()
-                                    if (req.message.isBlank()) {
-                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Message is required"))
-                                        return@post
+                                    try {
+                                        val req = call.receive<LogCreateRequest>()
+                                        if (req.message.isBlank()) {
+                                            call.respond(HttpStatusCode.BadRequest, ErrorResponse("Message is required"))
+                                            return@post
+                                        }
+                                        val now = System.currentTimeMillis()
+                                        val log = LogEntry(
+                                            id = UUID.randomUUID().toString(),
+                                            userId = session.userId,
+                                            message = req.message,
+                                            categoryId = req.category_id?.takeIf { it.isNotBlank() },
+                                            pinned = req.pinned,
+                                            createdAt = now,
+                                            updatedAt = now
+                                        )
+                                        val apiResponse = withSessionScope(session, mode) {
+                                            val resolvedTagIds = resolveTagIds(session.userId, mode, req.tag_ids, req.tags)
+                                            val id = repository.insertLogForMode(log, resolvedTagIds, mode)
+                                            buildLogApiResponse(log.copy(id = id), session.userId, mode)
+                                        }
+                                        _logFlow.emit(apiResponse)
+                                        emitWorkspaceEvent(session.userId, "log.created")
+                                        call.respond(HttpStatusCode.Created, apiResponse)
+                                    } catch (e: Exception) {
+                                        respondMutationError(call, "Failed to create log", e)
                                     }
-                                    val now = System.currentTimeMillis()
-                                    val log = LogEntry(
-                                        id = UUID.randomUUID().toString(),
-                                        userId = session.userId,
-                                        message = req.message,
-                                        categoryId = req.category_id?.takeIf { it.isNotBlank() },
-                                        pinned = req.pinned,
-                                        createdAt = now,
-                                        updatedAt = now
-                                    )
-                                    val apiResponse = withSupabaseSession(session) {
-                                        val resolvedTagIds = resolveTagIds(session.userId, mode, req.tag_ids, req.tags)
-                                        val id = repository.insertLogForMode(log, resolvedTagIds, mode)
-                                        buildLogApiResponse(log.copy(id = id), session.userId, mode)
-                                    }
-                                    _logFlow.emit(apiResponse)
-                                    emitWorkspaceEvent(session.userId, "log.created")
-                                    call.respond(HttpStatusCode.Created, apiResponse)
                                 }
 
                                 post("/logs/bulk") {
@@ -1862,14 +2009,14 @@ class LogServerService : Service() {
                                     }
 
                                     try {
-                                        val (affected, eventName) = withSupabaseSession(session) {
+                                        val (affected, eventName) = withSessionScope(session, mode) {
                                             if (mode == DatabaseMode.SUPABASE) {
                                                 repository.ensureSupabaseWorkspaceReachable(session.userId)
                                             }
                                             val allLogs = repository.getFilteredLogsForMode(session.userId, mode).first()
                                             val targets = allLogs.filter { cleanIds.contains(it.log.id) }
                                             if (targets.isEmpty()) {
-                                                return@withSupabaseSession 0 to null
+                                                return@withSessionScope 0 to null
                                             }
                                             when (req.action.trim().lowercase()) {
                                                 "pin" -> repository.bulkSetPinnedForMode(targets, true, mode) to "log.pinned"
@@ -1902,9 +2049,10 @@ class LogServerService : Service() {
                                         }
                                         call.respond(BulkLogResponse(affected = affected))
                                     } catch (e: Exception) {
+                                        logDebugError("Web bulk operation failed", e)
                                         call.respond(
                                             HttpStatusCode.InternalServerError,
-                                            ErrorResponse(e.message ?: "Bulk operation failed")
+                                            ErrorResponse("Bulk operation failed. Please try again.")
                                         )
                                     }
                                 }
@@ -1913,29 +2061,33 @@ class LogServerService : Service() {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@put call.respond(HttpStatusCode.BadRequest)
-                                    val req = call.receive<LogCreateRequest>()
-                                    if (req.message.isBlank()) {
-                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Message is required"))
-                                        return@put
-                                    }
-                                    withSupabaseSession(session) {
-                                        val existing = repository.getLogByIdForMode(id, session.userId, mode)
-                                        if (existing != null && (mode == DatabaseMode.SUPABASE || existing.userId == session.userId)) {
-                                            val resolvedTagIds = resolveTagIds(session.userId, mode, req.tag_ids, req.tags)
-                                            val updated = existing.copy(
-                                                message = req.message,
-                                                categoryId = req.category_id?.takeIf { it.isNotBlank() },
-                                                pinned = req.pinned,
-                                                updatedAt = System.currentTimeMillis()
-                                            )
-                                            repository.updateLogForMode(updated, resolvedTagIds, mode)
-                                            val apiResponse = buildLogApiResponse(updated, session.userId, mode)
-                                            _logFlow.emit(apiResponse)
-                                            emitWorkspaceEvent(session.userId, "log.updated")
-                                            call.respond(apiResponse)
-                                        } else {
-                                            call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
+                                    try {
+                                        val req = call.receive<LogCreateRequest>()
+                                        if (req.message.isBlank()) {
+                                            call.respond(HttpStatusCode.BadRequest, ErrorResponse("Message is required"))
+                                            return@put
                                         }
+                                        withSessionScope(session, mode) {
+                                            val existing = repository.getLogByIdForMode(id, session.userId, mode)
+                                            if (existing != null && (mode == DatabaseMode.SUPABASE || existing.userId == session.userId)) {
+                                                val resolvedTagIds = resolveTagIds(session.userId, mode, req.tag_ids, req.tags)
+                                                val updated = existing.copy(
+                                                    message = req.message,
+                                                    categoryId = req.category_id?.takeIf { it.isNotBlank() },
+                                                    pinned = req.pinned,
+                                                    updatedAt = System.currentTimeMillis()
+                                                )
+                                                repository.updateLogForMode(updated, resolvedTagIds, mode)
+                                                val apiResponse = buildLogApiResponse(updated, session.userId, mode)
+                                                _logFlow.emit(apiResponse)
+                                                emitWorkspaceEvent(session.userId, "log.updated")
+                                                call.respond(apiResponse)
+                                            } else {
+                                                call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        respondMutationError(call, "Failed to update log", e)
                                     }
                                 }
 
@@ -1943,17 +2095,21 @@ class LogServerService : Service() {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@post call.respond(HttpStatusCode.BadRequest)
-                                    withSupabaseSession(session) {
-                                        val existing = repository.getLogByIdForMode(id, session.userId, mode)
-                                        if (existing != null && (mode == DatabaseMode.SUPABASE || existing.userId == session.userId)) {
-                                            repository.togglePinForMode(id, session.userId, mode)
-                                            val updated = repository.getLogByIdForMode(id, session.userId, mode) ?: existing.copy(pinned = !existing.pinned)
-                                            val apiResponse = buildLogApiResponse(updated, session.userId, mode)
-                                            emitWorkspaceEvent(session.userId, "log.pinned")
-                                            call.respond(LogMutationResponse(success = true, log = apiResponse))
-                                        } else {
-                                            call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
+                                    try {
+                                        withSessionScope(session, mode) {
+                                            val existing = repository.getLogByIdForMode(id, session.userId, mode)
+                                            if (existing != null && (mode == DatabaseMode.SUPABASE || existing.userId == session.userId)) {
+                                                repository.togglePinForMode(id, session.userId, mode)
+                                                val updated = repository.getLogByIdForMode(id, session.userId, mode) ?: existing.copy(pinned = !existing.pinned)
+                                                val apiResponse = buildLogApiResponse(updated, session.userId, mode)
+                                                emitWorkspaceEvent(session.userId, "log.pinned")
+                                                call.respond(LogMutationResponse(success = true, log = apiResponse))
+                                            } else {
+                                                call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
+                                            }
                                         }
+                                    } catch (e: Exception) {
+                                        respondMutationError(call, "Failed to toggle pin", e)
                                     }
                                 }
 
@@ -1961,11 +2117,15 @@ class LogServerService : Service() {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
-                                    withSupabaseSession(session) {
-                                        repository.deleteLogByIdForMode(id, session.userId, mode, filesDir)
+                                    try {
+                                        withSessionScope(session, mode) {
+                                            repository.deleteLogByIdForMode(id, session.userId, mode, filesDir)
+                                        }
+                                        emitWorkspaceEvent(session.userId, "log.deleted")
+                                        call.respond(SuccessResponse(true))
+                                    } catch (e: Exception) {
+                                        respondMutationError(call, "Failed to delete log", e)
                                     }
-                                    emitWorkspaceEvent(session.userId, "log.deleted")
-                                    call.respond(SuccessResponse(true))
                                 }
 
                                 post("/logs/{id}/attachments") {
@@ -1979,25 +2139,45 @@ class LogServerService : Service() {
                                         return@post
                                     }
                                     val logId = call.parameters["id"] ?: return@post call.respond(HttpStatusCode.BadRequest)
+                                    val existing = repository.getLogByIdForMode(logId, session.userId, mode)
+                                    if (existing == null || existing.userId != session.userId) {
+                                        call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
+                                        return@post
+                                    }
                                     val uploadedFiles = mutableListOf<SavedAttachment>()
-                                    val multipart = call.receiveMultipart()
-                                    multipart.forEachPart { part ->
-                                        if (part is PartData.FileItem) {
-                                            val saved = part.streamProvider().use { input ->
-                                                FileUtils.saveStreamToInternal(filesDir, part.originalFileName, input)
+                                    try {
+                                        val multipart = call.receiveMultipart()
+                                        multipart.forEachPart { part ->
+                                            try {
+                                                if (part is PartData.FileItem) {
+                                                    val saved = part.streamProvider().use { input ->
+                                                        FileUtils.saveStreamToInternal(filesDir, part.originalFileName, input)
+                                                    }
+                                                    uploadedFiles.add(saved)
+                                                }
+                                            } finally {
+                                                part.dispose()
                                             }
-                                            uploadedFiles.add(saved)
                                         }
-                                        part.dispose()
+                                    } catch (_: AttachmentTooLargeException) {
+                                        uploadedFiles.forEach { FileUtils.deleteInternalFile(filesDir, it.filePath) }
+                                        val limitMb = FileUtils.MAX_ATTACHMENT_SIZE_BYTES / (1024L * 1024L)
+                                        call.respond(
+                                            HttpStatusCode.PayloadTooLarge,
+                                            ErrorResponse("Attachment exceeds the $limitMb MB limit.")
+                                        )
+                                        return@post
+                                    } catch (e: Exception) {
+                                        logDebugError("Attachment upload failed", e)
+                                        uploadedFiles.forEach { FileUtils.deleteInternalFile(filesDir, it.filePath) }
+                                        call.respond(
+                                            HttpStatusCode.InternalServerError,
+                                            ErrorResponse("Failed to upload attachment.")
+                                        )
+                                        return@post
                                     }
                                     if (uploadedFiles.isEmpty()) {
                                         call.respond(HttpStatusCode.BadRequest, ErrorResponse("No attachment files provided"))
-                                        return@post
-                                    }
-                                    val existing = repository.getLogByIdForMode(logId, session.userId, mode)
-                                    if (existing == null || existing.userId != session.userId) {
-                                        uploadedFiles.forEach { FileUtils.deleteInternalFile(filesDir, it.filePath) }
-                                        call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
                                         return@post
                                     }
                                     val now = System.currentTimeMillis()
@@ -2095,7 +2275,7 @@ class LogServerService : Service() {
                                         rawCatId
                                     }
                                     val pinned = call.request.queryParameters["pinned"] == "true"
-                                    val logs = withSupabaseSession(session) {
+                                    val logs = withSessionScope(session, mode) {
                                         repository.getFilteredLogsForMode(
                                             userId = session.userId,
                                             mode = mode,
@@ -2107,18 +2287,23 @@ class LogServerService : Service() {
                                     }
 
                                     if (format == "csv") {
-                                        val csv = StringBuilder("id,category,tags,pinned,message,attachment,attachment_size,created_at,updated_at\n")
+                                        val csv = StringBuilder("id,category,category_color,tags,tag_colors,pinned,message,attachment,attachment_size,created_at,updated_at\n")
                                         val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
                                             timeZone = TimeZone.getTimeZone("UTC")
                                         }
                                         logs.forEach {
-                                            val cat = (it.categoryName ?: "Uncategorized").replace("\"", "\"\"")
-                                            val tagStr = it.tags.joinToString("|") { t -> t.name }.replace("\"", "\"\"")
-                                            val msg = it.log.message.replace("\"", "\"\"")
-                                            val att = (it.log.attachmentName ?: "").replace("\"", "\"\"")
+                                            val idCell = ImportExportUtils.escapeCsvCell(it.log.id)
+                                            val catCell = ImportExportUtils.escapeCsvCell(it.categoryName ?: "Uncategorized")
+                                            val catColorCell = ImportExportUtils.escapeCsvCell(it.categoryColor ?: "")
+                                            val tagCell = ImportExportUtils.escapeCsvCell(it.tags.joinToString("|") { t -> t.name })
+                                            val tagColorsCell = ImportExportUtils.escapeCsvCell(
+                                                ImportExportUtils.formatTagColorsForCsv(it.tags.map { t -> t.name to t.color })
+                                            )
+                                            val msgCell = ImportExportUtils.escapeCsvCell(it.log.message)
+                                            val attCell = ImportExportUtils.escapeCsvCell(it.log.attachmentName ?: "")
                                             val created = sdf.format(Date(it.log.createdAt))
                                             val updated = sdf.format(Date(it.log.updatedAt))
-                                            csv.append("\"${it.log.id}\",\"$cat\",\"$tagStr\",${it.log.pinned.toString().uppercase()},\"$msg\",\"$att\",${it.log.attachmentSize ?: 0},$created,$updated\n")
+                                            csv.append("$idCell,$catCell,$catColorCell,$tagCell,$tagColorsCell,${it.log.pinned.toString().uppercase()},$msgCell,$attCell,${it.log.attachmentSize ?: 0},$created,$updated\n")
                                         }
                                         call.response.header(
                                             HttpHeaders.ContentDisposition,
@@ -2141,9 +2326,20 @@ class LogServerService : Service() {
                                                     color = it.categoryColor ?: "#3b82f6"
                                                 )
                                             }
+                                        val usedTags = logs
+                                            .flatMap { it.tags }
+                                            .distinctBy { it.id.ifBlank { it.name.lowercase() } }
+                                            .map {
+                                                ExportTagItem(
+                                                    id = it.id,
+                                                    name = it.name,
+                                                    color = it.color.ifBlank { "#64748b" }
+                                                )
+                                            }
                                         val payload = ExportJsonPayload(
                                             exported_at = formatIsoUtc(System.currentTimeMillis()),
                                             categories = usedCategories,
+                                            tags = usedTags,
                                             logs = externalLogs
                                         )
                                         call.response.header(
@@ -2187,9 +2383,10 @@ class LogServerService : Service() {
                                         }
                                         call.respond(list)
                                     } catch (e: Exception) {
+                                        logDebugError("Failed to load API tokens", e)
                                         call.respond(
                                             HttpStatusCode.InternalServerError,
-                                            ErrorResponse(e.message ?: "Failed to load API tokens")
+                                            ErrorResponse("Failed to load API tokens")
                                         )
                                     }
                                 }
@@ -2235,7 +2432,8 @@ class LogServerService : Service() {
                                             call.respond(HttpStatusCode.InternalServerError, ErrorResponse("Failed to create token"))
                                         }
                                     } catch (e: Exception) {
-                                        call.respond(HttpStatusCode.InternalServerError, ErrorResponse(e.message ?: "Failed to create token"))
+                                        logDebugError("Failed to create API token", e)
+                                        call.respond(HttpStatusCode.InternalServerError, ErrorResponse("Failed to create token"))
                                     }
                                 }
 
@@ -2253,71 +2451,76 @@ class LogServerService : Service() {
                                         }
                                         call.respond(SuccessResponse(ok))
                                     } catch (e: Exception) {
-                                        call.respond(HttpStatusCode.InternalServerError, ErrorResponse(e.message ?: "Failed to delete token"))
+                                        logDebugError("Failed to delete API token", e)
+                                        call.respond(HttpStatusCode.InternalServerError, ErrorResponse("Failed to delete token"))
                                     }
                                 }
 
                                 suspend fun handleWebhookOrIngest(call: ApplicationCall) {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
-                                    val req = call.receive<WebhookLogRequest>()
-                                    if (req.message.isBlank()) {
-                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Message is required"))
-                                        return
-                                    }
-                                    val apiResponse = withSupabaseSession(session) {
-                                        var resolvedCatId = req.category_id?.takeIf { it.isNotBlank() }
-                                        if (resolvedCatId == null && !req.category.isNullOrBlank()) {
-                                            val cats = repository.getAllCategoriesForMode(session.userId, mode).first()
-                                            val existingCat = cats.find { it.name.equals(req.category.trim(), ignoreCase = true) }
-                                            resolvedCatId = existingCat?.id ?: repository.insertCategoryForMode(
-                                                Category(
-                                                    userId = session.userId,
-                                                    name = req.category.trim(),
-                                                    color = "#3b82f6"
-                                                ),
-                                                mode
-                                            )
+                                    try {
+                                        val req = call.receive<WebhookLogRequest>()
+                                        if (req.message.isBlank()) {
+                                            call.respond(HttpStatusCode.BadRequest, ErrorResponse("Message is required"))
+                                            return
                                         }
-
-                                        val tagIds = req.tag_ids.toMutableSet()
-                                        if (req.tags.isNotEmpty()) {
-                                            val existingTags = repository.getAllTagsForMode(session.userId, mode).first().toMutableList()
-                                            for (rawTag in req.tags) {
-                                                val clean = rawTag.trim().removePrefix("#").trim()
-                                                if (clean.isBlank()) continue
-                                                val found = existingTags.find { it.name.equals(clean, ignoreCase = true) }
-                                                if (found != null) {
-                                                    tagIds.add(found.id)
-                                                } else {
-                                                    val newTag = Tag(
+                                        val apiResponse = withSessionScope(session, mode) {
+                                            var resolvedCatId = req.category_id?.takeIf { it.isNotBlank() }
+                                            if (resolvedCatId == null && !req.category.isNullOrBlank()) {
+                                                val cats = repository.getAllCategoriesForMode(session.userId, mode).first()
+                                                val existingCat = cats.find { it.name.equals(req.category.trim(), ignoreCase = true) }
+                                                resolvedCatId = existingCat?.id ?: repository.insertCategoryForMode(
+                                                    Category(
                                                         userId = session.userId,
-                                                        name = clean,
-                                                        color = "#64748b"
-                                                    )
-                                                    val newId = repository.insertTagForMode(newTag, mode)
-                                                    existingTags.add(newTag.copy(id = newId))
-                                                    tagIds.add(newId)
+                                                        name = req.category.trim(),
+                                                        color = "#3b82f6"
+                                                    ),
+                                                    mode
+                                                )
+                                            }
+
+                                            val tagIds = req.tag_ids.toMutableSet()
+                                            if (req.tags.isNotEmpty()) {
+                                                val existingTags = repository.getAllTagsForMode(session.userId, mode).first().toMutableList()
+                                                for (rawTag in req.tags) {
+                                                    val clean = rawTag.trim().removePrefix("#").trim()
+                                                    if (clean.isBlank()) continue
+                                                    val found = existingTags.find { it.name.equals(clean, ignoreCase = true) }
+                                                    if (found != null) {
+                                                        tagIds.add(found.id)
+                                                    } else {
+                                                        val newTag = Tag(
+                                                            userId = session.userId,
+                                                            name = clean,
+                                                            color = "#64748b"
+                                                        )
+                                                        val newId = repository.insertTagForMode(newTag, mode)
+                                                        existingTags.add(newTag.copy(id = newId))
+                                                        tagIds.add(newId)
+                                                    }
                                                 }
                                             }
-                                        }
 
-                                        val now = System.currentTimeMillis()
-                                        val log = LogEntry(
-                                            id = UUID.randomUUID().toString(),
-                                            userId = session.userId,
-                                            message = req.message.trim(),
-                                            categoryId = resolvedCatId,
-                                            pinned = req.pinned,
-                                            createdAt = now,
-                                            updatedAt = now
-                                        )
-                                        val id = repository.insertLogForMode(log, tagIds.toList(), mode)
-                                        buildLogApiResponse(log.copy(id = id), session.userId, mode)
+                                            val now = System.currentTimeMillis()
+                                            val log = LogEntry(
+                                                id = UUID.randomUUID().toString(),
+                                                userId = session.userId,
+                                                message = req.message.trim(),
+                                                categoryId = resolvedCatId,
+                                                pinned = req.pinned,
+                                                createdAt = now,
+                                                updatedAt = now
+                                            )
+                                            val id = repository.insertLogForMode(log, tagIds.toList(), mode)
+                                            buildLogApiResponse(log.copy(id = id), session.userId, mode)
+                                        }
+                                        _logFlow.emit(apiResponse)
+                                        emitWorkspaceEvent(session.userId, "log.created")
+                                        call.respond(HttpStatusCode.Created, apiResponse)
+                                    } catch (e: Exception) {
+                                        respondMutationError(call, "Failed to ingest log", e)
                                     }
-                                    _logFlow.emit(apiResponse)
-                                    emitWorkspaceEvent(session.userId, "log.created")
-                                    call.respond(HttpStatusCode.Created, apiResponse)
                                 }
 
                                 post("/webhook") { handleWebhookOrIngest(call) }
@@ -2338,7 +2541,7 @@ class LogServerService : Service() {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     try {
-                                        val response = withSupabaseSession(session) {
+                                        val response = withSessionScope(session, mode) {
                                             if (mode == DatabaseMode.SUPABASE) {
                                                 repository.ensureSupabaseWorkspaceReachable(session.userId)
                                             }
@@ -2367,9 +2570,10 @@ class LogServerService : Service() {
                                         }
                                         call.respond(response)
                                     } catch (e: Exception) {
+                                        logDebugError("Web stats load failed", e)
                                         call.respond(
                                             HttpStatusCode.ServiceUnavailable,
-                                            ErrorResponse(e.message ?: "Cannot reach Supabase server.")
+                                            ErrorResponse("Cannot reach Supabase server.")
                                         )
                                     }
                                 }
@@ -2382,8 +2586,10 @@ class LogServerService : Service() {
                     _isRunningFlow.value = true
                     activePort = resolvedPort
                     _activePortFlow.value = resolvedPort
-                    val ip = getLocalIpAddress() ?: "Unknown IP"
-                    updateNotification("Server running at http://$ip:$resolvedPort")
+                    activeHost = bindHost
+                    _activeHostFlow.value = bindHost
+                    val displayHost = getDisplayHost(bindHost)
+                    updateNotification("Server running at http://$displayHost:$resolvedPort")
                     LogServerTileService.requestTileUpdate(applicationContext)
                 } catch (e: Exception) {
                     isRunning = false
@@ -2399,10 +2605,6 @@ class LogServerService : Service() {
                 }
             }
         }
-    }
-
-    private fun Route.authenticateSession(callback: Route.() -> Unit) {
-        callback()
     }
 
     private fun createNotification(text: String): Notification {

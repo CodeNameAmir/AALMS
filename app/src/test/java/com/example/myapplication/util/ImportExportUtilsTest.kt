@@ -217,4 +217,51 @@ class ImportExportUtilsTest {
         assertEquals(1, result.skippedCount)
         assertEquals("Staging", result.toImport[0].categoryName)
     }
+
+    @Test
+    fun testImportFromJsonContent_PreservesCategoryAndTagColors() {
+        val json = """
+            {
+              "exported_at": "2026-07-04T12:00:00Z",
+              "categories": [
+                { "id": "cat-1", "name": "Deploy", "color": "#10b981" }
+              ],
+              "tags": [
+                { "id": "t-2", "name": "nginx", "color": "#8b5cf6" }
+              ],
+              "logs": [
+                {
+                  "id": "log-200",
+                  "message": "Released v2.2.0",
+                  "category_name": "Deploy",
+                  "tags": [{"id": "t1", "name": "prod", "color": "#ef4444"}, "nginx"],
+                  "pinned": false,
+                  "created_at": "2026-07-04T10:49:02.500Z"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = ImportExportUtils.importFromJsonContent(json)
+        assertNotNull(parsed)
+        val entry = parsed!![0]
+        assertEquals("#10b981", entry.categoryColor)
+        assertEquals("#ef4444", entry.tagColors["prod"])
+        assertEquals("#8b5cf6", entry.tagColors["nginx"])
+    }
+
+    @Test
+    fun testImportFromCsvContent_PreservesCategoryAndTagColors() {
+        val csv = """
+            id,category,category_color,tags,tag_colors,pinned,message,attachment,attachment_size,created_at,updated_at
+            "log-9","API","#f59e0b","network|important","network:#06b6d4|important:#ec4899",FALSE,"Check latency","",0,2026-07-04T10:49:02Z,2026-07-04T10:49:02Z
+        """.trimIndent()
+
+        val parsed = ImportExportUtils.importFromCsvContent(csv)
+        assertNotNull(parsed)
+        val entry = parsed!![0]
+        assertEquals("#f59e0b", entry.categoryColor)
+        assertEquals("#06b6d4", entry.tagColors["network"])
+        assertEquals("#ec4899", entry.tagColors["important"])
+    }
 }

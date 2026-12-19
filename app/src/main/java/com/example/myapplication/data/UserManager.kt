@@ -16,8 +16,11 @@ import com.example.myapplication.data.supabase.SupabaseManager
 import com.example.myapplication.data.supabase.SupabaseResendOtpResult
 import com.example.myapplication.data.supabase.SupabaseSignupResult
 import com.example.myapplication.data.supabase.SupabaseVerifyEmailResult
+import com.example.myapplication.util.AndroidKeystoreTokenCipher
 import com.example.myapplication.util.NetworkUtils
 import com.example.myapplication.util.PasswordUtils
+import com.example.myapplication.util.TokenCipher
+import com.example.myapplication.util.TokenDecryptResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -55,7 +58,8 @@ class UserManager(
     private val context: Context,
     private val logDao: LogDao,
     private val supabaseLogService: SupabaseLogService,
-    private val databaseManager: DatabaseManager
+    private val databaseManager: DatabaseManager,
+    private val tokenCipher: TokenCipher = AndroidKeystoreTokenCipher
 ) {
     private val USER_ID_KEY = stringPreferencesKey("user_id")
     private val USERNAME_KEY = stringPreferencesKey("username")
@@ -79,11 +83,16 @@ class UserManager(
 
     init {
         supabaseLogService.setTokenProvider {
-            context.dataStore.data.first()[SUPABASE_TOKEN_KEY]
+            readDecryptedSupabaseToken()
         }
         supabaseLogService.setTokenUpdatedListener { newToken ->
+            val encrypted = encryptTokenForStorage(newToken)
             context.dataStore.edit { prefs ->
-                prefs[SUPABASE_TOKEN_KEY] = newToken
+                if (encrypted != null) {
+                    prefs[SUPABASE_TOKEN_KEY] = encrypted
+                } else {
+                    prefs.remove(SUPABASE_TOKEN_KEY)
+                }
                 prefs[MUST_CHANGE_PASSWORD_KEY] = false
             }
         }
@@ -98,6 +107,8 @@ class UserManager(
                 prefs.remove(SUPABASE_TOKEN_KEY)
                 prefs.remove(SUPABASE_USER_ID_KEY)
                 prefs.remove(SUPABASE_USERNAME_KEY)
+                prefs.remove(LOCAL_USER_ID_KEY)
+                prefs.remove(LOCAL_USERNAME_KEY)
             }
         }
     }
@@ -157,6 +168,50 @@ class UserManager(
         val validPort = port.coerceIn(MIN_SERVER_PORT, MAX_SERVER_PORT)
         context.dataStore.edit { prefs ->
             prefs[SERVER_PORT_KEY] = validPort
+        }
+    }
+
+    private fun encryptTokenForStorage(rawToken: String): String? {
+        if (rawToken.isBlank()) return null
+        return try {
+            tokenCipher.encrypt(rawToken)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun readDecryptedSupabaseToken(): String? {
+        val stored = context.dataStore.data.first()[SUPABASE_TOKEN_KEY]?.takeIf { it.isNotBlank() }
+            ?: return null
+        return when (val result = tokenCipher.decrypt(stored)) {
+            is TokenDecryptResult.Encrypted -> result.plaintext.takeIf { it.isNotBlank() }
+            is TokenDecryptResult.LegacyPlaintext -> {
+                val plaintext = result.plaintext.takeIf { it.isNotBlank() } ?: return null
+                // Seamlessly migrate legacy plaintext tokens to Android Keystore AES-GCM storage.
+                val reEncrypted = encryptTokenForStorage(plaintext)
+                if (reEncrypted != null) {
+                    try {
+                        context.dataStore.edit { prefs ->
+                            if (prefs[SUPABASE_TOKEN_KEY] == stored) {
+                                prefs[SUPABASE_TOKEN_KEY] = reEncrypted
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // Keep returning the decrypted legacy token for this session.
+                    }
+                }
+                plaintext
+            }
+            is TokenDecryptResult.Failed -> {
+                try {
+                    context.dataStore.edit { prefs ->
+                        prefs.remove(SUPABASE_TOKEN_KEY)
+                    }
+                } catch (_: Exception) {
+                    // ignore
+                }
+                null
+            }
         }
     }
 
@@ -451,16 +506,10 @@ class UserManager(
             }
 
             if (databaseMode.first() == DatabaseMode.SUPABASE) {
-                if (!SupabaseManager.isConfigured()) {
-                    return Pair(false, "Supabase is not configured. Set SUPABASE_KEY in Secrets panel or switch to Local SQLite.")
-                }
-                if (!isInternetAvailable()) {
-                    return Pair(false, "No internet connection. Cannot reach Supabase server.")
-                }
-                return when (val result = supabaseLogService.register(cleanUsername, passwordPlain)) {
-                    is com.example.myapplication.data.supabase.SupabaseRegisterResult.Success -> Pair(true, null)
-                    is com.example.myapplication.data.supabase.SupabaseRegisterResult.Failure -> Pair(false, result.message)
-                }
+                return Pair(
+                    false,
+                    "Use the Sign Up screen with email verification and security check to create a cloud account."
+                )
             }
 
             val existing = logDao.getUserByUsername(cleanUsername)
@@ -643,7 +692,12 @@ class UserManager(
                 prefs[SUPABASE_USER_ID_KEY] = userId
                 prefs[SUPABASE_USERNAME_KEY] = username
                 if (!supabaseToken.isNullOrBlank()) {
-                    prefs[SUPABASE_TOKEN_KEY] = supabaseToken
+                    val encrypted = encryptTokenForStorage(supabaseToken)
+                    if (encrypted != null) {
+                        prefs[SUPABASE_TOKEN_KEY] = encrypted
+                    } else {
+                        prefs.remove(SUPABASE_TOKEN_KEY)
+                    }
                 }
             } else {
                 prefs[LOCAL_USER_ID_KEY] = userId
@@ -664,6 +718,8 @@ class UserManager(
             prefs.remove(SUPABASE_TOKEN_KEY)
             prefs.remove(SUPABASE_USER_ID_KEY)
             prefs.remove(SUPABASE_USERNAME_KEY)
+            prefs.remove(LOCAL_USER_ID_KEY)
+            prefs.remove(LOCAL_USERNAME_KEY)
         }
     }
 

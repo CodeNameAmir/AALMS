@@ -25,6 +25,37 @@ enum class AuthScreenStep {
     VERIFY_EMAIL
 }
 
+/**
+ * Holds temporary signup/login credentials strictly in memory for one-shot auto-login
+ * after email OTP verification. Every consume/clear path wipes both email and password.
+ */
+internal class PendingAutoLoginBuffer {
+    private var email: String? = null
+    private var password: String? = null
+
+    fun store(email: String?, passwordPlain: String) {
+        this.email = email?.trim()?.takeIf { it.isNotEmpty() }
+        this.password = passwordPlain.takeIf { it.isNotEmpty() }
+    }
+
+    fun consumeForEmail(targetEmail: String): String? {
+        val cleanTarget = targetEmail.trim()
+        val storedEmail = email
+        val storedPassword = password
+        clear()
+        if (storedPassword.isNullOrEmpty()) return null
+        val matches = storedEmail.isNullOrBlank() || storedEmail.equals(cleanTarget, ignoreCase = true)
+        return if (matches) storedPassword else null
+    }
+
+    fun hasPassword(): Boolean = !password.isNullOrEmpty()
+
+    fun clear() {
+        email = null
+        password = null
+    }
+}
+
 class AuthViewModel(
     private val userManager: UserManager,
     private val databaseManager: DatabaseManager
@@ -82,8 +113,7 @@ class AuthViewModel(
     val resendCooldownSeconds: StateFlow<Int> = _resendCooldownSeconds.asStateFlow()
 
     private var cooldownJob: Job? = null
-    private var pendingAutoLoginEmail: String? = null
-    private var pendingAutoLoginPassword: String? = null
+    private val pendingAutoLogin = PendingAutoLoginBuffer()
 
     init {
         refreshLocalUsersState()
@@ -126,12 +156,20 @@ class AuthViewModel(
 
     fun navigateToSignUp() {
         clearMessages()
+        clearPendingAutoLogin()
         _emailNotVerifiedBanner.value = false
         _authStep.value = AuthScreenStep.SIGN_UP
     }
 
-    fun navigateToVerifyEmail(prefillEmail: String = "", keepMessages: Boolean = false) {
+    fun navigateToVerifyEmail(
+        prefillEmail: String = "",
+        keepMessages: Boolean = false,
+        preserveAutoLogin: Boolean = false
+    ) {
         if (!keepMessages) clearMessages()
+        if (!preserveAutoLogin) {
+            clearPendingAutoLogin()
+        }
         _emailNotVerifiedBanner.value = false
         val candidate = prefillEmail.trim()
         if (candidate.isNotBlank()) {
@@ -147,9 +185,10 @@ class AuthViewModel(
     }
 
     fun clearPendingAutoLogin() {
-        pendingAutoLoginEmail = null
-        pendingAutoLoginPassword = null
+        pendingAutoLogin.clear()
     }
+
+    internal fun hasPendingAutoLoginPassword(): Boolean = pendingAutoLogin.hasPassword()
 
     fun clearError() {
         _error.value = null
@@ -182,8 +221,7 @@ class AuthViewModel(
                         _error.value = outcome.message
                         _emailNotVerifiedBanner.value = true
                         _unverifiedEmailHint.value = outcome.prefillEmail ?: ""
-                        pendingAutoLoginEmail = outcome.prefillEmail
-                        pendingAutoLoginPassword = passwordPlain
+                        pendingAutoLogin.store(outcome.prefillEmail, passwordPlain)
                     }
                     is UserLoginOutcome.Failure -> {
                         clearPendingAutoLogin()
@@ -244,8 +282,7 @@ class AuthViewModel(
                 }
                 when (val result = userManager.signupSupabase(email, username, passwordPlain, turnstileToken)) {
                     is SupabaseSignupResult.VerificationPending -> {
-                        pendingAutoLoginEmail = result.email.trim()
-                        pendingAutoLoginPassword = passwordPlain
+                        pendingAutoLogin.store(result.email, passwordPlain)
                         _pendingVerificationEmail.value = result.email
                         if (result.isDeliveryFailure) {
                             _infoMessage.value = result.message
@@ -285,14 +322,9 @@ class AuthViewModel(
                 when (val result = userManager.verifySupabaseEmail(email, code)) {
                     is SupabaseVerifyEmailResult.Success -> {
                         val cleanEmail = email.trim()
-                        val storedPassword = pendingAutoLoginPassword
-                        val storedEmail = pendingAutoLoginEmail
-                        val canAutoLogin = !storedPassword.isNullOrEmpty() &&
-                            (storedEmail.isNullOrBlank() || storedEmail.equals(cleanEmail, ignoreCase = true))
+                        val storedPassword = pendingAutoLogin.consumeForEmail(cleanEmail)
 
-                        clearPendingAutoLogin()
-
-                        if (canAutoLogin && storedPassword != null) {
+                        if (storedPassword != null) {
                             when (val loginOutcome = userManager.loginWithResult(cleanEmail, storedPassword)) {
                                 is UserLoginOutcome.Success -> {
                                     _pendingVerificationEmail.value = ""
@@ -323,6 +355,7 @@ class AuthViewModel(
                     }
                 }
             } catch (e: Exception) {
+                clearPendingAutoLogin()
                 _error.value = "Error: ${e.localizedMessage ?: "Unknown error"}"
             } finally {
                 _loading.value = false
@@ -394,6 +427,7 @@ class AuthViewModel(
 
     override fun onCleared() {
         cooldownJob?.cancel()
+        clearPendingAutoLogin()
         super.onCleared()
     }
 }
