@@ -430,7 +430,7 @@ fun ServerToolsScreen(
                                             )
                                             Text(
                                                 text = when {
-                                                    !isSupabase -> "Stored offline on device"
+                                                    !isSupabase -> "Stored on device"
                                                     hasSupabaseErr -> "Connection issue — tap to manage"
                                                     else -> "Connected and synced"
                                                 },

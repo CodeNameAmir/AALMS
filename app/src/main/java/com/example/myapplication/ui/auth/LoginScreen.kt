@@ -1,6 +1,9 @@
 package com.example.myapplication.ui.auth
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -37,8 +40,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -97,6 +100,7 @@ import com.example.myapplication.ui.theme.MyApplicationTheme
 import com.example.myapplication.ui.theme.ObsidianAccent
 import com.example.myapplication.ui.theme.SpaceGroteskFontFamily
 import com.example.myapplication.ui.theme.SpaceMonoFontFamily
+import kotlinx.coroutines.delay
 
 @Composable
 fun LoginScreen(
@@ -108,7 +112,8 @@ fun LoginScreen(
     var password by rememberSaveable { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var showPrivacyDialog by rememberSaveable { mutableStateOf(false) }
-    var isDarkTheme by rememberSaveable { mutableStateOf(true) }
+    var addressCopied by remember { mutableStateOf(false) }
+    val isDarkTheme = true
 
     val currentDbMode by viewModel.databaseMode.collectAsStateWithLifecycle()
     val authStep by viewModel.authStep.collectAsStateWithLifecycle()
@@ -167,6 +172,13 @@ fun LoginScreen(
         }
     }
 
+    LaunchedEffect(addressCopied) {
+        if (addressCopied) {
+            delay(1800)
+            addressCopied = false
+        }
+    }
+
     val focusManager = LocalFocusManager.current
     val isLocal = currentDbMode == DatabaseMode.LOCAL
     val canSignUp = isLocal || supabaseConfigured
@@ -192,44 +204,41 @@ fun LoginScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top Bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 720.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                // Top Bar + Server Status Banner
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 720.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Image(
-                            painter = painterResource(
-                                id = if (isDarkTheme) R.drawable.ic_logbook_mark_dark else R.drawable.ic_logbook_mark
-                            ),
-                            contentDescription = "Logbook logo",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(30.dp)
-                        )
-                        Text(
-                            text = "Logbook",
-                            fontFamily = SpaceGroteskFontFamily,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1
-                        )
-                    }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_logbook_mark_dark),
+                                contentDescription = "Logbook logo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Text(
+                                text = "Logbook",
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1
+                            )
+                        }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
 
-                    Row(
-                        modifier = Modifier.weight(1f, fill = false),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val activeStatusColor = if (isDarkTheme) EmeraldStatus else MaterialTheme.colorScheme.secondary
+                        val activeStatusColor = EmeraldStatus
                         OutlinedButton(
                             onClick = { toggleWebServer() },
                             shape = RoundedCornerShape(10.dp),
@@ -242,9 +251,8 @@ fun LoginScreen(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
                                 contentColor = if (isServerRunning) activeStatusColor else MaterialTheme.colorScheme.onSurfaceVariant
                             ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
-                                .weight(1f, fill = false)
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("login_server_toggle_button")
                         ) {
@@ -255,16 +263,14 @@ fun LoginScreen(
                                         .clip(CircleShape)
                                         .background(activeStatusColor)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "$localIpAddress:$activeServerPort",
-                                    fontFamily = SpaceMonoFontFamily,
-                                    fontSize = 11.5.sp,
+                                    text = "Stop Server",
+                                    fontFamily = GeistFontFamily,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = activeStatusColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
+                                    maxLines = 1
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Icon(
@@ -280,9 +286,9 @@ fun LoginScreen(
                                     tint = activeStatusColor,
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Server",
+                                    text = "Start Server",
                                     fontFamily = GeistFontFamily,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
@@ -290,55 +296,95 @@ fun LoginScreen(
                                 )
                             }
                         }
+                    }
 
-                        OutlinedButton(
-                            onClick = { isDarkTheme = !isDarkTheme },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    if (isServerRunning) {
+                        val serverUrl = "http://$localIpAddress:$activeServerPort"
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, EmeraldStatus.copy(alpha = 0.45f)),
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("theme_toggle_button")
+                                .fillMaxWidth()
+                                .widthIn(max = 420.dp)
+                                .padding(top = 12.dp)
+                                .testTag("login_server_address_banner")
                         ) {
-                            Icon(
-                                imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                contentDescription = if (isDarkTheme) "Switch to light theme" else "Switch to dark theme",
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isDarkTheme) "Light" else "Dark",
-                                fontFamily = GeistFontFamily,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(EmeraldStatus)
+                                        )
+                                        Text(
+                                            text = "Web dashboard URL",
+                                            fontFamily = GeistFontFamily,
+                                            fontSize = 11.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        text = serverUrl,
+                                        fontFamily = SpaceMonoFontFamily,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = EmeraldStatus,
+                                        softWrap = true,
+                                        modifier = Modifier.testTag("login_server_address_text")
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Web Server URL", serverUrl))
+                                        addressCopied = true
+                                    },
+                                    modifier = Modifier.testTag("login_server_copy_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (addressCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                        contentDescription = if (addressCopied) "Server address copied" else "Copy server address",
+                                        tint = if (addressCopied) EmeraldStatus else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
-                }
 
-                if (!serverError.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.42f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 420.dp)
-                            .padding(top = 12.dp)
-                            .testTag("login_server_error_banner")
-                    ) {
-                        Text(
-                            text = serverError.orEmpty(),
-                            fontFamily = GeistFontFamily,
-                            fontSize = 12.5.sp,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
+                    if (!serverError.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.42f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 420.dp)
+                                .padding(top = 12.dp)
+                                .testTag("login_server_error_banner")
+                        ) {
+                            Text(
+                                text = serverError.orEmpty(),
+                                fontFamily = GeistFontFamily,
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
 

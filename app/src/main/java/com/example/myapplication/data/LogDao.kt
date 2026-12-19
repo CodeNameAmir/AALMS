@@ -2,6 +2,7 @@ package com.example.myapplication.data
 
 import androidx.room.*
 import com.example.myapplication.data.model.Category
+import com.example.myapplication.data.model.LogAttachment
 import com.example.myapplication.data.model.LogEntry
 import com.example.myapplication.data.model.LogTag
 import com.example.myapplication.data.model.Tag
@@ -154,15 +155,33 @@ interface LogDao {
         FROM logs
         LEFT JOIN categories ON logs.category_id = categories.id
         WHERE logs.user_id = :userId
-        AND (:search = '' OR logs.message LIKE '%' || :search || '%')
+        AND (
+            :search = ''
+            OR logs.message LIKE '%' || :search || '%'
+            OR COALESCE(categories.name, '') LIKE '%' || :search || '%'
+            OR EXISTS (
+                SELECT 1 FROM log_tags
+                INNER JOIN tags ON tags.id = log_tags.tag_id
+                WHERE log_tags.log_id = logs.id
+                AND (tags.name LIKE '%' || :search || '%' OR '#' || tags.name LIKE '%' || :search || '%')
+            )
+        )
         AND (:tagId = '' OR EXISTS (
             SELECT 1 FROM log_tags WHERE log_tags.log_id = logs.id AND log_tags.tag_id = :tagId
         ))
-        AND (:categoryId = '' OR logs.category_id = :categoryId)
+        AND (
+            :categoryId = ''
+            OR (:categoryId = '__uncategorized__' AND (logs.category_id IS NULL OR logs.category_id = ''))
+            OR logs.category_id = :categoryId
+        )
         AND (:startDate = 0 OR logs.created_at >= :startDate)
         AND (:endDate = 0 OR logs.created_at <= :endDate)
         AND (:pinned = 0 OR logs.pinned = 1)
-        AND (:hasFile = 0 OR logs.attachment_path IS NOT NULL)
+        AND (
+            :hasFile = 0
+            OR (logs.attachment_path IS NOT NULL AND TRIM(logs.attachment_path) != '')
+            OR EXISTS (SELECT 1 FROM log_attachments WHERE log_attachments.log_id = logs.id)
+        )
         ORDER BY logs.pinned DESC, logs.created_at DESC
     """)
     fun getFilteredLogs(
@@ -190,6 +209,33 @@ interface LogDao {
 
     @Query("SELECT * FROM logs WHERE id = :id LIMIT 1")
     suspend fun getLogById(id: String): LogEntry?
+
+    // --- Log Attachments ---
+    @Query("SELECT * FROM log_attachments WHERE log_id = :logId ORDER BY created_at ASC")
+    suspend fun getAttachmentsForLog(logId: String): List<LogAttachment>
+
+    @Query("SELECT * FROM log_attachments WHERE id = :attachmentId LIMIT 1")
+    suspend fun getAttachmentById(attachmentId: String): LogAttachment?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAttachment(attachment: LogAttachment)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAttachments(attachments: List<LogAttachment>)
+
+    @Query("DELETE FROM log_attachments WHERE id = :attachmentId")
+    suspend fun deleteAttachmentById(attachmentId: String)
+
+    @Query("DELETE FROM log_attachments WHERE log_id = :logId")
+    suspend fun deleteAttachmentsForLog(logId: String)
+
+    @Transaction
+    suspend fun replaceAttachmentsForLog(logId: String, attachments: List<LogAttachment>) {
+        deleteAttachmentsForLog(logId)
+        if (attachments.isNotEmpty()) {
+            insertAttachments(attachments.map { it.copy(logId = logId) })
+        }
+    }
 
     // --- Stats ---
     @Query("SELECT COUNT(*) FROM logs WHERE user_id = :userId")
@@ -244,8 +290,33 @@ data class LogWithCategory(
             entityColumn = "tag_id"
         )
     )
-    val tags: List<Tag> = emptyList()
+    val tags: List<Tag> = emptyList(),
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "log_id"
+    )
+    val attachments: List<LogAttachment> = emptyList()
 )
+
+fun LogWithCategory.effectiveAttachments(): List<LogAttachment> {
+    if (attachments.isNotEmpty()) {
+        return attachments.sortedBy { it.createdAt }
+    }
+    val legacyPath = log.attachmentPath?.takeIf { it.isNotBlank() } ?: return emptyList()
+    val legacyName = log.attachmentName?.takeIf { it.isNotBlank() }
+        ?: legacyPath.substringAfterLast('/')
+    return listOf(
+        LogAttachment(
+            id = "legacy_${log.id}",
+            logId = log.id,
+            userId = log.userId,
+            fileName = legacyName,
+            filePath = legacyPath,
+            fileSize = log.attachmentSize ?: 0L,
+            createdAt = log.createdAt
+        )
+    )
+}
 
 @Serializable
 data class TagCount(

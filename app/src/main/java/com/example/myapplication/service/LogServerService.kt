@@ -14,15 +14,18 @@ import androidx.core.app.NotificationCompat
 import com.example.myapplication.LogApplication
 import com.example.myapplication.MainActivity
 import com.example.myapplication.data.LogWithCategory
+import com.example.myapplication.data.effectiveAttachments
 import com.example.myapplication.data.model.Category
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.model.ExternalLogEntry
+import com.example.myapplication.data.model.LogAttachment
 import com.example.myapplication.data.model.LogEntry
 import com.example.myapplication.data.model.Tag
 import com.example.myapplication.data.model.User
 import com.example.myapplication.data.supabase.SupabaseLoginResult
 import com.example.myapplication.data.supabase.SupabaseManager
 import com.example.myapplication.util.FileUtils
+import com.example.myapplication.util.SavedAttachment
 import com.example.myapplication.util.ImportExportUtils
 import com.example.myapplication.util.PasswordUtils
 import com.google.gson.Gson
@@ -43,9 +46,11 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.request.contentType
 import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveMultipart
+import io.ktor.server.request.receiveText
 import io.ktor.server.request.uri
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -89,6 +94,7 @@ import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -127,6 +133,7 @@ data class LogCreateRequest(
     val message: String,
     val category_id: String? = null,
     val tag_ids: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
     val pinned: Boolean = false
 )
 
@@ -134,6 +141,16 @@ data class LogCreateRequest(
 data class CategoryCreateRequest(
     val name: String,
     val color: String = "#3b82f6"
+)
+
+@Serializable
+data class CategoryApiResponse(
+    val id: String,
+    val user_id: String,
+    val name: String,
+    val color: String,
+    val created_at: String,
+    val log_count: Int = 0
 )
 
 @Serializable
@@ -146,7 +163,16 @@ data class TagCreateRequest(
 data class TagApiResponse(
     val id: String,
     val name: String,
-    val color: String
+    val color: String,
+    val log_count: Int = 0
+)
+
+@Serializable
+data class AttachmentApiResponse(
+    val id: String,
+    val name: String,
+    val path: String,
+    val size: Long = 0L
 )
 
 @Serializable
@@ -163,13 +189,53 @@ data class LogApiResponse(
     val updated_at: String,
     val attachment_name: String? = null,
     val attachment_path: String? = null,
-    val attachment_size: Long? = null
+    val attachment_size: Long? = null,
+    val attachments: List<AttachmentApiResponse> = emptyList()
 )
 
 @Serializable
 data class LogsListResponse(
     val logs: List<LogApiResponse>,
     val total: Int
+)
+
+@Serializable
+data class BootstrapUserResponse(
+    val username: String,
+    val dialect: String,
+    val must_change_password: Boolean = false
+)
+
+@Serializable
+data class BootstrapStatsResponse(
+    val total_logs: Int,
+    val pinned_logs: Int,
+    val total_categories: Int,
+    val active_tags: Int
+)
+
+@Serializable
+data class BootstrapResponse(
+    val user: BootstrapUserResponse,
+    val storage_label: String,
+    val categories: List<CategoryApiResponse>,
+    val tags: List<TagApiResponse>,
+    val logs: List<LogApiResponse>,
+    val total: Int,
+    val stats: BootstrapStatsResponse
+)
+
+@Serializable
+data class BulkLogRequest(
+    val ids: List<String> = emptyList(),
+    val action: String,
+    val category_id: String? = null,
+    val tag: String? = null
+)
+
+@Serializable
+data class BulkLogResponse(
+    val affected: Int
 )
 
 @Serializable
@@ -201,6 +267,7 @@ data class StatsApiResponse(
     val total_tags: Int,
     val active_days: Int,
     val pinned_logs: Int = 0,
+    val active_tags: Int = 0,
     val by_tag: List<TagCountApiResponse>,
     val by_category: List<CategoryCountApiResponse>,
     val by_day: List<DayCountApiResponse>
@@ -215,6 +282,18 @@ data class ImportedPreviewRecord(
 )
 
 @Serializable
+data class ImportPreviewTag(
+    val name: String
+)
+
+@Serializable
+data class ImportPreviewItem(
+    val message: String,
+    val category_name: String? = null,
+    val tags: List<ImportPreviewTag> = emptyList()
+)
+
+@Serializable
 data class ImportResponse(
     val imported: Int,
     val skipped: Int,
@@ -222,7 +301,9 @@ data class ImportResponse(
     val total: Int = imported + skipped + failed,
     val categories: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
-    val preview_records: List<ImportedPreviewRecord> = emptyList()
+    val preview: List<ImportPreviewItem> = emptyList(),
+    val preview_records: List<ImportedPreviewRecord> = emptyList(),
+    val errors: List<String> = emptyList()
 )
 
 @Serializable
@@ -332,6 +413,13 @@ class LogServerService : Service() {
     private val _logFlow = MutableSharedFlow<LogApiResponse>(extraBufferCapacity = 10)
     private val logFlow = _logFlow.asSharedFlow()
 
+    private val _eventFlow = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 32)
+    private val eventFlow = _eventFlow.asSharedFlow()
+
+    private suspend fun emitWorkspaceEvent(userId: String, eventName: String) {
+        _eventFlow.emit(userId to eventName)
+    }
+
     companion object {
         const val ACTION_START = "START_SERVER"
         const val ACTION_STOP = "STOP_SERVER"
@@ -407,6 +495,18 @@ class LogServerService : Service() {
     }
 
     private fun LogWithCategory.toApiResponse(): LogApiResponse {
+        val attItems = effectiveAttachments().map { att ->
+            AttachmentApiResponse(
+                id = att.id,
+                name = FileUtils.resolveLegacyDisplayName(
+                    storedFileName = att.filePath.substringAfterLast("/"),
+                    attachmentName = att.fileName
+                ),
+                path = att.filePath.substringAfterLast("/"),
+                size = att.fileSize
+            )
+        }
+        val firstAtt = attItems.firstOrNull()
         return LogApiResponse(
             id = log.id,
             user_id = log.userId,
@@ -418,9 +518,10 @@ class LogServerService : Service() {
             pinned = log.pinned,
             created_at = formatIsoUtc(log.createdAt),
             updated_at = formatIsoUtc(log.updatedAt),
-            attachment_name = log.attachmentName,
-            attachment_path = log.attachmentPath?.substringAfterLast("/"),
-            attachment_size = log.attachmentSize
+            attachment_name = firstAtt?.name ?: log.attachmentName,
+            attachment_path = firstAtt?.path ?: log.attachmentPath?.substringAfterLast("/"),
+            attachment_size = firstAtt?.size ?: log.attachmentSize,
+            attachments = attItems
         )
     }
 
@@ -458,6 +559,37 @@ class LogServerService : Service() {
                 repository.getCategoryByIdForMode(it, mode, userId)
             }
             val tags = repository.getTagsForLogForMode(log.id, userId, mode)
+            val storedAttachments = if (mode == DatabaseMode.LOCAL) {
+                repository.getAttachmentsForLogForMode(log.id, mode)
+            } else {
+                emptyList()
+            }
+            val attItems = when {
+                storedAttachments.isNotEmpty() -> storedAttachments.map { att ->
+                    AttachmentApiResponse(
+                        id = att.id,
+                        name = FileUtils.resolveLegacyDisplayName(
+                            storedFileName = att.filePath.substringAfterLast("/"),
+                            attachmentName = att.fileName
+                        ),
+                        path = att.filePath.substringAfterLast("/"),
+                        size = att.fileSize
+                    )
+                }
+                mode == DatabaseMode.LOCAL && !log.attachmentPath.isNullOrBlank() -> listOf(
+                    AttachmentApiResponse(
+                        id = "legacy_${log.id}",
+                        name = FileUtils.resolveLegacyDisplayName(
+                            storedFileName = log.attachmentPath.substringAfterLast("/"),
+                            attachmentName = log.attachmentName
+                        ),
+                        path = log.attachmentPath.substringAfterLast("/"),
+                        size = log.attachmentSize ?: 0L
+                    )
+                )
+                else -> emptyList()
+            }
+            val firstAtt = attItems.firstOrNull()
             return LogApiResponse(
                 id = log.id,
                 user_id = userId,
@@ -469,9 +601,10 @@ class LogServerService : Service() {
                 pinned = log.pinned,
                 created_at = formatIsoUtc(log.createdAt),
                 updated_at = formatIsoUtc(log.updatedAt),
-                attachment_name = log.attachmentName,
-                attachment_path = log.attachmentPath?.substringAfterLast("/"),
-                attachment_size = log.attachmentSize
+                attachment_name = firstAtt?.name ?: log.attachmentName,
+                attachment_path = firstAtt?.path ?: log.attachmentPath?.substringAfterLast("/"),
+                attachment_size = firstAtt?.size ?: log.attachmentSize,
+                attachments = attItems
             )
         }
 
@@ -860,6 +993,37 @@ class LogServerService : Service() {
                                     return resolveSessionUser(session)?.username?.equals("admin", ignoreCase = true) == true
                                 }
 
+                                suspend fun resolveTagIds(
+                                    userId: String,
+                                    mode: DatabaseMode,
+                                    explicitIds: List<String>,
+                                    tagNames: List<String>
+                                ): List<String> {
+                                    val resolved = explicitIds.map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+                                    if (tagNames.isNotEmpty()) {
+                                        val existingTags = repository.getAllTagsForMode(userId, mode).first().toMutableList()
+                                        for (rawName in tagNames) {
+                                            val clean = rawName.trim().removePrefix("#").trim()
+                                            if (clean.isEmpty()) continue
+                                            val matched = existingTags.find { it.name.equals(clean, ignoreCase = true) }
+                                            if (matched != null) {
+                                                if (!resolved.contains(matched.id)) resolved.add(matched.id)
+                                            } else {
+                                                val newTag = Tag(
+                                                    id = UUID.randomUUID().toString(),
+                                                    userId = userId,
+                                                    name = clean,
+                                                    color = "#64748b"
+                                                )
+                                                val newId = repository.insertTagForMode(newTag, mode)
+                                                existingTags.add(newTag.copy(id = newId))
+                                                resolved.add(newId)
+                                            }
+                                        }
+                                    }
+                                    return resolved.distinct()
+                                }
+
                                 get("/me") {
                                     val session = call.resolvedSession()!!
                                     val user = resolveSessionUser(session)
@@ -872,6 +1036,81 @@ class LogServerService : Service() {
                                             must_change_password = user?.mustChangePassword ?: false
                                         )
                                     )
+                                }
+
+                                get("/bootstrap") {
+                                    val session = call.resolvedSession()!!
+                                    val mode = getCurrentMode(session)
+                                    try {
+                                        val response = withSupabaseSession(session) {
+                                            if (mode == DatabaseMode.SUPABASE) {
+                                                repository.ensureSupabaseWorkspaceReachable(session.userId)
+                                            }
+                                            val user = resolveSessionUser(session)
+                                            val uname = user?.username ?: session.username.ifBlank { "User" }
+                                            val dialect = if (mode == DatabaseMode.SUPABASE) "postgres" else "sqlite"
+                                            val storageLabel = if (mode == DatabaseMode.SUPABASE) "Supabase Postgres" else "Local SQLite"
+
+                                            val rawCats = repository.getAllCategoriesForMode(session.userId, mode).first()
+                                            val rawTags = repository.getAllTagsForMode(session.userId, mode).first()
+                                            val catCounts = repository.getLogCountsByCategoryForMode(session.userId, mode).first()
+                                                .associate { it.categoryId to it.count }
+                                            val tagCounts = repository.getLogCountsByTagForMode(session.userId, mode).first()
+                                            val tagCountMap = tagCounts.associate { it.tagId to it.count }
+                                            val allLogs = repository.getFilteredLogsForMode(session.userId, mode).first()
+                                            val pinnedCount = allLogs.count { it.log.pinned }
+
+                                            BootstrapResponse(
+                                                user = BootstrapUserResponse(
+                                                    username = uname,
+                                                    dialect = dialect,
+                                                    must_change_password = user?.mustChangePassword ?: false
+                                                ),
+                                                storage_label = storageLabel,
+                                                categories = rawCats.map { c ->
+                                                    CategoryApiResponse(
+                                                        id = c.id,
+                                                        user_id = c.userId,
+                                                        name = c.name,
+                                                        color = c.color,
+                                                        created_at = formatIsoUtc(c.createdAt),
+                                                        log_count = catCounts[c.id] ?: 0
+                                                    )
+                                                },
+                                                tags = rawTags.map { t ->
+                                                    TagApiResponse(
+                                                        id = t.id,
+                                                        name = t.name,
+                                                        color = t.color,
+                                                        log_count = tagCountMap[t.id] ?: 0
+                                                    )
+                                                },
+                                                logs = allLogs.take(20).map { it.toApiResponse() },
+                                                total = allLogs.size,
+                                                stats = BootstrapStatsResponse(
+                                                    total_logs = allLogs.size,
+                                                    pinned_logs = pinnedCount,
+                                                    total_categories = rawCats.size,
+                                                    active_tags = tagCounts.count { it.count > 0 }
+                                                )
+                                            )
+                                        }
+                                        call.respond(response)
+                                    } catch (e: Exception) {
+                                        call.respond(
+                                            HttpStatusCode.ServiceUnavailable,
+                                            ErrorResponse(e.message ?: "Cannot reach workspace server.")
+                                        )
+                                    }
+                                }
+
+                                sse("/events") {
+                                    val session = call.resolvedSession()!!
+                                    eventFlow.collect { (ownerId, eventName) ->
+                                        if (ownerId == session.userId) {
+                                            send(ServerSentEvent(data = "{}", event = eventName))
+                                        }
+                                    }
                                 }
 
                                 suspend fun resolveSupabaseConnectionInfo(session: WebSession): Pair<String, String?> {
@@ -1164,156 +1403,117 @@ class LogServerService : Service() {
                                 post("/import") {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
-                                    val format = call.request.queryParameters["format"] ?: "json"
-                                    val multipart = call.receiveMultipart()
-                                    var imported = 0
-                                    var skipped = 0
-                                    var failed = 0
-                                    var parseError = false
-                                    val usedCategories = linkedSetOf<String>()
-                                    val usedTags = linkedSetOf<String>()
-                                    val previewRecords = mutableListOf<ImportedPreviewRecord>()
+                                    val format = call.request.queryParameters["format"]?.trim()?.lowercase() ?: "json"
+                                    val isMultipart = try {
+                                        call.request.contentType().match(ContentType.MultiPart.FormData)
+                                    } catch (_: Exception) {
+                                        false
+                                    }
 
-                                    withSupabaseSession(session) {
+                                    val contents = mutableListOf<String>()
+                                    if (isMultipart) {
+                                        val multipart = call.receiveMultipart()
                                         multipart.forEachPart { part ->
                                             if (part is PartData.FileItem) {
                                                 val bytes = part.streamProvider().readBytes()
-                                                val content = String(bytes)
-                                                try {
-                                                    val externalLogs = when (format) {
-                                                        "json" -> ImportExportUtils.importFromJsonContent(content)
-                                                        "csv" -> ImportExportUtils.importFromCsvContent(content)
-                                                        else -> null
-                                                    }
-
-                                                    if (externalLogs == null) {
-                                                        parseError = true
-                                                    } else if (externalLogs.isNotEmpty()) {
-                                                        val categories = repository.getAllCategoriesForMode(session.userId, mode).first().toMutableList()
-                                                        val tags = repository.getAllTagsForMode(session.userId, mode).first().toMutableList()
-
-                                                        if (mode == DatabaseMode.SUPABASE) {
-                                                            val res = repository.supabaseLogService.importLogsToCms(externalLogs)
-                                                            imported += res.imported
-                                                            skipped += res.skipped
-                                                            failed += res.failed
-                                                            for (l in externalLogs) {
-                                                                val matchedCatName = l.categoryName?.takeIf { it.isNotBlank() }
-                                                                    ?: l.categoryId?.let { cid -> categories.find { it.id == cid }?.name }
-                                                                    ?: "Uncategorized"
-                                                                val cleanTags = l.tags.map { it.trim().removePrefix("#").trim() }.filter { it.isNotEmpty() }.distinct()
-                                                                usedCategories.add(matchedCatName)
-                                                                usedTags.addAll(cleanTags)
-                                                                if (previewRecords.size < 50) {
-                                                                    previewRecords.add(
-                                                                        ImportedPreviewRecord(
-                                                                            message = l.message,
-                                                                            category = matchedCatName,
-                                                                            tags = cleanTags,
-                                                                            status = "imported"
-                                                                        )
-                                                                    )
-                                                                }
-                                                            }
-                                                        } else {
-                                                            for (l in externalLogs) {
-                                                                try {
-                                                                    var catId: String? = null
-                                                                    var resolvedCatName = "Uncategorized"
-                                                                    if (!l.categoryId.isNullOrBlank() && categories.any { it.id == l.categoryId }) {
-                                                                        catId = l.categoryId
-                                                                        resolvedCatName = categories.find { it.id == l.categoryId }?.name ?: "Uncategorized"
-                                                                    } else if (!l.categoryName.isNullOrBlank() && !l.categoryName.equals("Uncategorized", ignoreCase = true)) {
-                                                                        val existingCat = categories.find { it.name.equals(l.categoryName, ignoreCase = true) }
-                                                                        if (existingCat != null) {
-                                                                            catId = existingCat.id
-                                                                            resolvedCatName = existingCat.name
-                                                                        } else {
-                                                                            val newCat = Category(
-                                                                                userId = session.userId,
-                                                                                name = l.categoryName,
-                                                                                color = l.categoryColor ?: "#3b82f6"
-                                                                            )
-                                                                            val newId = repository.insertCategoryForMode(newCat, mode)
-                                                                            val savedCat = newCat.copy(id = newId)
-                                                                            categories.add(savedCat)
-                                                                            catId = newId
-                                                                            resolvedCatName = savedCat.name
-                                                                        }
-                                                                    }
-
-                                                                    val cleanTags = l.tags.map { it.trim().removePrefix("#").trim() }
-                                                                        .filter { it.isNotEmpty() }
-                                                                        .distinct()
-                                                                    val resolvedTagIds = cleanTags.map { tagName ->
-                                                                        val existingTag = tags.find { it.name.equals(tagName, ignoreCase = true) }
-                                                                        existingTag?.id ?: run {
-                                                                            val newTag = Tag(
-                                                                                userId = session.userId,
-                                                                                name = tagName,
-                                                                                color = "#64748b"
-                                                                            )
-                                                                            val newTagId = repository.insertTagForMode(newTag, mode)
-                                                                            tags.add(newTag.copy(id = newTagId))
-                                                                            newTagId
-                                                                        }
-                                                                    }
-
-                                                                    val createdTs = ImportExportUtils.parseTimestamp(l.createdAt)
-                                                                    val updatedTs = ImportExportUtils.parseTimestamp(l.updatedAt)
-
-                                                                    val log = LogEntry(
-                                                                        id = UUID.randomUUID().toString(),
-                                                                        userId = session.userId,
-                                                                        message = l.message,
-                                                                        categoryId = catId,
-                                                                        pinned = l.pinned,
-                                                                        createdAt = createdTs,
-                                                                        updatedAt = updatedTs,
-                                                                        attachmentName = l.attachmentName,
-                                                                        attachmentPath = l.attachmentPath,
-                                                                        attachmentSize = l.attachmentSize
-                                                                    )
-
-                                                                    repository.insertLogForMode(log, resolvedTagIds, mode)
-                                                                    imported++
-                                                                    usedCategories.add(resolvedCatName)
-                                                                    usedTags.addAll(cleanTags)
-                                                                    if (previewRecords.size < 50) {
-                                                                        previewRecords.add(
-                                                                            ImportedPreviewRecord(
-                                                                                message = l.message,
-                                                                                category = resolvedCatName,
-                                                                                tags = cleanTags,
-                                                                                status = "imported"
-                                                                            )
-                                                                        )
-                                                                    }
-                                                                } catch (_: Exception) {
-                                                                    failed++
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                } catch (_: Exception) {
-                                                    failed++
-                                                }
+                                                contents.add(String(bytes))
                                             }
                                             part.dispose()
                                         }
+                                    } else {
+                                        val rawBody = call.receiveText()
+                                        if (rawBody.isNotBlank()) {
+                                            contents.add(rawBody)
+                                        }
                                     }
-                                    if (parseError && imported == 0 && skipped == 0 && failed == 0) {
+
+                                    if (contents.isEmpty()) {
+                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("No import data provided"))
+                                        return@post
+                                    }
+
+                                    var totalImported = 0
+                                    var totalSkipped = 0
+                                    var totalFailed = 0
+                                    var parseError = false
+                                    val usedCategories = linkedSetOf<String>()
+                                    val usedTags = linkedSetOf<String>()
+                                    val previewItems = mutableListOf<ImportPreviewItem>()
+                                    val previewRecords = mutableListOf<ImportedPreviewRecord>()
+                                    val errors = mutableListOf<String>()
+
+                                    withSupabaseSession(session) {
+                                        for (content in contents) {
+                                            try {
+                                                val externalLogs = when (format) {
+                                                    "json" -> ImportExportUtils.importFromJsonContent(content)
+                                                    "csv" -> ImportExportUtils.importFromCsvContent(content)
+                                                    else -> null
+                                                }
+
+                                                if (externalLogs == null) {
+                                                    parseError = true
+                                                    errors.add("Invalid ${format.uppercase()} import format")
+                                                } else if (externalLogs.isNotEmpty()) {
+                                                    val res = repository.importLogsForMode(
+                                                        userId = session.userId,
+                                                        entries = externalLogs,
+                                                        mode = mode,
+                                                        fallbackToGeneralCategory = false
+                                                    )
+                                                    totalImported += res.imported
+                                                    totalSkipped += res.skipped
+                                                    totalFailed += res.failed
+                                                    usedCategories.addAll(res.categories)
+                                                    usedTags.addAll(res.tags)
+                                                    errors.addAll(res.errors)
+
+                                                    for (p in res.preview) {
+                                                        if (previewItems.size < 50) {
+                                                            previewItems.add(
+                                                                ImportPreviewItem(
+                                                                    message = p.message,
+                                                                    category_name = p.categoryName,
+                                                                    tags = p.tags.map { ImportPreviewTag(it) }
+                                                                )
+                                                            )
+                                                        }
+                                                        if (previewRecords.size < 50) {
+                                                            previewRecords.add(
+                                                                ImportedPreviewRecord(
+                                                                    message = p.message,
+                                                                    category = p.categoryName,
+                                                                    tags = p.tags,
+                                                                    status = "imported"
+                                                                )
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            } catch (e: Exception) {
+                                                totalFailed++
+                                                errors.add(e.message ?: "Import error")
+                                            }
+                                        }
+                                    }
+
+                                    if (parseError && totalImported == 0 && totalSkipped == 0 && totalFailed == 0) {
                                         call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid ${format.uppercase()} import format"))
                                     } else {
+                                        if (totalImported > 0) {
+                                            emitWorkspaceEvent(session.userId, "import.completed")
+                                        }
                                         call.respond(
                                             ImportResponse(
-                                                imported = imported,
-                                                skipped = skipped,
-                                                failed = failed,
-                                                total = imported + skipped + failed,
+                                                imported = totalImported,
+                                                skipped = totalSkipped,
+                                                failed = totalFailed,
+                                                total = totalImported + totalSkipped + totalFailed,
                                                 categories = usedCategories.toList(),
                                                 tags = usedTags.toList(),
-                                                preview_records = previewRecords
+                                                preview = previewItems,
+                                                preview_records = previewRecords,
+                                                errors = errors.take(20)
                                             )
                                         )
                                     }
@@ -1328,7 +1528,19 @@ class LogServerService : Service() {
                                             if (mode == DatabaseMode.SUPABASE) {
                                                 repository.ensureSupabaseWorkspaceReachable(session.userId)
                                             }
-                                            repository.getAllCategoriesForMode(session.userId, mode).first()
+                                            val rawCats = repository.getAllCategoriesForMode(session.userId, mode).first()
+                                            val counts = repository.getLogCountsByCategoryForMode(session.userId, mode).first()
+                                                .associate { it.categoryId to it.count }
+                                            rawCats.map { c ->
+                                                CategoryApiResponse(
+                                                    id = c.id,
+                                                    user_id = c.userId,
+                                                    name = c.name,
+                                                    color = c.color,
+                                                    created_at = formatIsoUtc(c.createdAt),
+                                                    log_count = counts[c.id] ?: 0
+                                                )
+                                            }
                                         }
                                         call.respond(cats)
                                     } catch (e: Exception) {
@@ -1355,7 +1567,19 @@ class LogServerService : Service() {
                                     val id = withSupabaseSession(session) {
                                         repository.insertCategoryForMode(cat, mode)
                                     }
-                                    call.respond(HttpStatusCode.Created, cat.copy(id = id))
+                                    emitWorkspaceEvent(session.userId, "category.created")
+                                    val saved = cat.copy(id = id)
+                                    call.respond(
+                                        HttpStatusCode.Created,
+                                        CategoryApiResponse(
+                                            id = saved.id,
+                                            user_id = saved.userId,
+                                            name = saved.name,
+                                            color = saved.color,
+                                            created_at = formatIsoUtc(saved.createdAt),
+                                            log_count = 0
+                                        )
+                                    )
                                 }
 
                                 put("/categories/{id}") {
@@ -1375,7 +1599,19 @@ class LogServerService : Service() {
                                                 color = req.color.ifBlank { existing.color }
                                             )
                                             repository.updateCategoryForMode(updated, mode)
-                                            call.respond(updated)
+                                            val counts = repository.getLogCountsByCategoryForMode(session.userId, mode).first()
+                                                .associate { it.categoryId to it.count }
+                                            emitWorkspaceEvent(session.userId, "category.updated")
+                                            call.respond(
+                                                CategoryApiResponse(
+                                                    id = updated.id,
+                                                    user_id = updated.userId,
+                                                    name = updated.name,
+                                                    color = updated.color,
+                                                    created_at = formatIsoUtc(updated.createdAt),
+                                                    log_count = counts[updated.id] ?: 0
+                                                )
+                                            )
                                         } else {
                                             call.respond(HttpStatusCode.NotFound, ErrorResponse("Category not found"))
                                         }
@@ -1390,6 +1626,7 @@ class LogServerService : Service() {
                                     withSupabaseSession(session) {
                                         repository.deleteCategoryForMode(cat, mode)
                                     }
+                                    emitWorkspaceEvent(session.userId, "category.deleted")
                                     call.respond(SuccessResponse(true))
                                 }
 
@@ -1402,7 +1639,17 @@ class LogServerService : Service() {
                                             if (mode == DatabaseMode.SUPABASE) {
                                                 repository.ensureSupabaseWorkspaceReachable(session.userId)
                                             }
-                                            repository.getAllTagsForMode(session.userId, mode).first()
+                                            val rawTags = repository.getAllTagsForMode(session.userId, mode).first()
+                                            val counts = repository.getLogCountsByTagForMode(session.userId, mode).first()
+                                                .associate { it.tagId to it.count }
+                                            rawTags.map { t ->
+                                                TagApiResponse(
+                                                    id = t.id,
+                                                    name = t.name,
+                                                    color = t.color,
+                                                    log_count = counts[t.id] ?: 0
+                                                )
+                                            }
                                         }
                                         call.respond(tags)
                                     } catch (e: Exception) {
@@ -1434,7 +1681,11 @@ class LogServerService : Service() {
                                             color = req.color.ifBlank { "#64748b" }
                                         )
                                         val id = repository.insertTagForMode(tag, mode)
-                                        call.respond(HttpStatusCode.Created, tag.copy(id = id))
+                                        emitWorkspaceEvent(session.userId, "tag.created")
+                                        call.respond(
+                                            HttpStatusCode.Created,
+                                            TagApiResponse(id = id, name = tag.name, color = tag.color, log_count = 0)
+                                        )
                                     }
                                 }
 
@@ -1449,14 +1700,24 @@ class LogServerService : Service() {
                                     }
                                     withSupabaseSession(session) {
                                         val existing = repository.getAllTagsForMode(session.userId, mode).first()
-                                            .find { it.id == id && it.userId == session.userId }
+                                            .find { it.id == id && (mode == DatabaseMode.SUPABASE || it.userId == session.userId) }
                                         if (existing != null) {
                                             val updated = existing.copy(
                                                 name = req.name.trim(),
                                                 color = req.color.ifBlank { existing.color }
                                             )
                                             repository.updateTagForMode(updated, mode)
-                                            call.respond(updated)
+                                            val counts = repository.getLogCountsByTagForMode(session.userId, mode).first()
+                                                .associate { it.tagId to it.count }
+                                            emitWorkspaceEvent(session.userId, "tag.updated")
+                                            call.respond(
+                                                TagApiResponse(
+                                                    id = updated.id,
+                                                    name = updated.name,
+                                                    color = updated.color,
+                                                    log_count = counts[updated.id] ?: 0
+                                                )
+                                            )
                                         } else {
                                             call.respond(HttpStatusCode.NotFound, ErrorResponse("Tag not found"))
                                         }
@@ -1471,6 +1732,7 @@ class LogServerService : Service() {
                                     withSupabaseSession(session) {
                                         repository.deleteTagForMode(tag, mode)
                                     }
+                                    emitWorkspaceEvent(session.userId, "tag.deleted")
                                     call.respond(SuccessResponse(true))
                                 }
 
@@ -1480,14 +1742,44 @@ class LogServerService : Service() {
                                     val mode = getCurrentMode(session)
                                     val q = call.request.queryParameters["q"] ?: ""
                                     val tagId = call.request.queryParameters["tag_id"] ?: ""
-                                    val catId = call.request.queryParameters["category_id"] ?: ""
+                                    val rawCatId = call.request.queryParameters["category_id"] ?: ""
+                                    val catId = if (rawCatId.equals("uncategorized", ignoreCase = true)) {
+                                        "__uncategorized__"
+                                    } else {
+                                        rawCatId
+                                    }
                                     val pinned = call.request.queryParameters["pinned"] == "true"
                                     val hasFile = call.request.queryParameters["has_file"] == "true"
-                                    val start = call.request.queryParameters["start"]?.toLongOrNull() ?: 0L
-                                    val end = call.request.queryParameters["end"]?.toLongOrNull() ?: 0L
+                                    var start = call.request.queryParameters["start"]?.toLongOrNull() ?: 0L
+                                    var end = call.request.queryParameters["end"]?.toLongOrNull() ?: 0L
+                                    val dateParam = call.request.queryParameters["date"]?.trim() ?: ""
+                                    if (dateParam.isNotEmpty() && start == 0L && end == 0L) {
+                                        try {
+                                            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                                                timeZone = TimeZone.getDefault()
+                                                isLenient = false
+                                            }
+                                            val parsed = sdf.parse(dateParam)
+                                            if (parsed != null) {
+                                                val cal = Calendar.getInstance(TimeZone.getDefault()).apply {
+                                                    time = parsed
+                                                    set(Calendar.HOUR_OF_DAY, 0)
+                                                    set(Calendar.MINUTE, 0)
+                                                    set(Calendar.SECOND, 0)
+                                                    set(Calendar.MILLISECOND, 0)
+                                                }
+                                                start = cal.timeInMillis
+                                                cal.add(Calendar.DAY_OF_MONTH, 1)
+                                                end = cal.timeInMillis - 1L
+                                            }
+                                        } catch (_: Exception) {
+                                            // Ignore malformed date query parameter
+                                        }
+                                    }
                                     val page = call.request.queryParameters["page"]?.toIntOrNull()?.coerceAtLeast(1)
                                     val pageSize = call.request.queryParameters["page_size"]?.toIntOrNull()?.coerceIn(1, 500)
                                     val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 500) ?: 200
+                                    val offset = call.request.queryParameters["offset"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
 
                                     try {
                                         val allMatching = withSupabaseSession(session) {
@@ -1510,7 +1802,7 @@ class LogServerService : Service() {
                                         val sliced = if (page != null && pageSize != null) {
                                             allMatching.drop((page - 1) * pageSize).take(pageSize)
                                         } else {
-                                            allMatching.take(limit)
+                                            allMatching.drop(offset).take(limit)
                                         }
                                         val logList = sliced.map { it.toApiResponse() }
                                         call.respond(LogsListResponse(logs = logList, total = allMatching.size))
@@ -1550,11 +1842,71 @@ class LogServerService : Service() {
                                         updatedAt = now
                                     )
                                     val apiResponse = withSupabaseSession(session) {
-                                        val id = repository.insertLogForMode(log, req.tag_ids, mode)
+                                        val resolvedTagIds = resolveTagIds(session.userId, mode, req.tag_ids, req.tags)
+                                        val id = repository.insertLogForMode(log, resolvedTagIds, mode)
                                         buildLogApiResponse(log.copy(id = id), session.userId, mode)
                                     }
                                     _logFlow.emit(apiResponse)
+                                    emitWorkspaceEvent(session.userId, "log.created")
                                     call.respond(HttpStatusCode.Created, apiResponse)
+                                }
+
+                                post("/logs/bulk") {
+                                    val session = call.resolvedSession()!!
+                                    val mode = getCurrentMode(session)
+                                    val req = call.receive<BulkLogRequest>()
+                                    val cleanIds = req.ids.map { it.trim() }.filter { it.isNotEmpty() }.toHashSet()
+                                    if (cleanIds.isEmpty()) {
+                                        call.respond(BulkLogResponse(affected = 0))
+                                        return@post
+                                    }
+
+                                    try {
+                                        val (affected, eventName) = withSupabaseSession(session) {
+                                            if (mode == DatabaseMode.SUPABASE) {
+                                                repository.ensureSupabaseWorkspaceReachable(session.userId)
+                                            }
+                                            val allLogs = repository.getFilteredLogsForMode(session.userId, mode).first()
+                                            val targets = allLogs.filter { cleanIds.contains(it.log.id) }
+                                            if (targets.isEmpty()) {
+                                                return@withSupabaseSession 0 to null
+                                            }
+                                            when (req.action.trim().lowercase()) {
+                                                "pin" -> repository.bulkSetPinnedForMode(targets, true, mode) to "log.pinned"
+                                                "unpin" -> repository.bulkSetPinnedForMode(targets, false, mode) to "log.pinned"
+                                                "category" -> repository.bulkSetCategoryForMode(
+                                                    targets,
+                                                    req.category_id?.takeIf { it.isNotBlank() && !it.equals("uncategorized", ignoreCase = true) },
+                                                    mode
+                                                ) to "log.updated"
+                                                "add_tag" -> {
+                                                    val tagIds = resolveTagIds(
+                                                        userId = session.userId,
+                                                        mode = mode,
+                                                        explicitIds = emptyList(),
+                                                        tagNames = listOfNotNull(req.tag)
+                                                    )
+                                                    val tagId = tagIds.firstOrNull()
+                                                    if (tagId != null) {
+                                                        repository.bulkModifyTagForMode(targets, tagId, true, mode) to "log.updated"
+                                                    } else {
+                                                        0 to null
+                                                    }
+                                                }
+                                                "delete" -> repository.bulkDeleteLogsForMode(targets, mode, filesDir) to "log.deleted"
+                                                else -> 0 to null
+                                            }
+                                        }
+                                        if (affected > 0 && eventName != null) {
+                                            emitWorkspaceEvent(session.userId, eventName)
+                                        }
+                                        call.respond(BulkLogResponse(affected = affected))
+                                    } catch (e: Exception) {
+                                        call.respond(
+                                            HttpStatusCode.InternalServerError,
+                                            ErrorResponse(e.message ?: "Bulk operation failed")
+                                        )
+                                    }
                                 }
 
                                 put("/logs/{id}") {
@@ -1568,16 +1920,18 @@ class LogServerService : Service() {
                                     }
                                     withSupabaseSession(session) {
                                         val existing = repository.getLogByIdForMode(id, session.userId, mode)
-                                        if (existing != null && existing.userId == session.userId) {
+                                        if (existing != null && (mode == DatabaseMode.SUPABASE || existing.userId == session.userId)) {
+                                            val resolvedTagIds = resolveTagIds(session.userId, mode, req.tag_ids, req.tags)
                                             val updated = existing.copy(
                                                 message = req.message,
                                                 categoryId = req.category_id?.takeIf { it.isNotBlank() },
                                                 pinned = req.pinned,
                                                 updatedAt = System.currentTimeMillis()
                                             )
-                                            repository.updateLogForMode(updated, req.tag_ids, mode)
+                                            repository.updateLogForMode(updated, resolvedTagIds, mode)
                                             val apiResponse = buildLogApiResponse(updated, session.userId, mode)
                                             _logFlow.emit(apiResponse)
+                                            emitWorkspaceEvent(session.userId, "log.updated")
                                             call.respond(apiResponse)
                                         } else {
                                             call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
@@ -1591,10 +1945,11 @@ class LogServerService : Service() {
                                     val id = call.parameters["id"] ?: return@post call.respond(HttpStatusCode.BadRequest)
                                     withSupabaseSession(session) {
                                         val existing = repository.getLogByIdForMode(id, session.userId, mode)
-                                        if (existing != null && existing.userId == session.userId) {
+                                        if (existing != null && (mode == DatabaseMode.SUPABASE || existing.userId == session.userId)) {
                                             repository.togglePinForMode(id, session.userId, mode)
                                             val updated = repository.getLogByIdForMode(id, session.userId, mode) ?: existing.copy(pinned = !existing.pinned)
                                             val apiResponse = buildLogApiResponse(updated, session.userId, mode)
+                                            emitWorkspaceEvent(session.userId, "log.pinned")
                                             call.respond(LogMutationResponse(success = true, log = apiResponse))
                                         } else {
                                             call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
@@ -1607,45 +1962,89 @@ class LogServerService : Service() {
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
                                     withSupabaseSession(session) {
-                                        repository.deleteLogByIdForMode(id, session.userId, mode)
+                                        repository.deleteLogByIdForMode(id, session.userId, mode, filesDir)
                                     }
+                                    emitWorkspaceEvent(session.userId, "log.deleted")
                                     call.respond(SuccessResponse(true))
                                 }
 
                                 post("/logs/{id}/attachments") {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
+                                    if (mode == DatabaseMode.SUPABASE) {
+                                        call.respond(
+                                            HttpStatusCode.BadRequest,
+                                            ErrorResponse("Attachments are only supported in Local SQLite mode")
+                                        )
+                                        return@post
+                                    }
                                     val logId = call.parameters["id"] ?: return@post call.respond(HttpStatusCode.BadRequest)
+                                    val uploadedFiles = mutableListOf<SavedAttachment>()
                                     val multipart = call.receiveMultipart()
-                                    var fileName = ""
-                                    var filePath = ""
-                                    var fileSize = 0L
                                     multipart.forEachPart { part ->
                                         if (part is PartData.FileItem) {
                                             val saved = part.streamProvider().use { input ->
                                                 FileUtils.saveStreamToInternal(filesDir, part.originalFileName, input)
                                             }
-                                            fileName = saved.fileName
-                                            filePath = saved.filePath
-                                            fileSize = saved.fileSize
+                                            uploadedFiles.add(saved)
                                         }
                                         part.dispose()
                                     }
-                                    withSupabaseSession(session) {
-                                        val log = repository.getLogByIdForMode(logId, session.userId, mode)
-                                        if (log != null && log.userId == session.userId) {
-                                            val updatedLog = log.copy(
-                                                attachmentName = fileName,
-                                                attachmentPath = filePath,
-                                                attachmentSize = fileSize,
-                                                updatedAt = System.currentTimeMillis()
-                                            )
-                                            repository.updateLogForMode(updatedLog, null, mode)
-                                            val apiResp = buildLogApiResponse(updatedLog, session.userId, mode)
-                                            call.respond(LogMutationResponse(success = true, log = apiResp))
-                                        } else {
-                                            call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
-                                        }
+                                    if (uploadedFiles.isEmpty()) {
+                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("No attachment files provided"))
+                                        return@post
+                                    }
+                                    val existing = repository.getLogByIdForMode(logId, session.userId, mode)
+                                    if (existing == null || existing.userId != session.userId) {
+                                        uploadedFiles.forEach { FileUtils.deleteInternalFile(filesDir, it.filePath) }
+                                        call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
+                                        return@post
+                                    }
+                                    val now = System.currentTimeMillis()
+                                    val newAttachments = uploadedFiles.mapIndexed { idx, saved ->
+                                        LogAttachment(
+                                            id = UUID.randomUUID().toString(),
+                                            logId = existing.id,
+                                            userId = existing.userId,
+                                            fileName = saved.fileName,
+                                            filePath = saved.filePath,
+                                            fileSize = saved.fileSize,
+                                            createdAt = now + idx
+                                        )
+                                    }
+                                    val updatedLog = repository.addAttachmentsForLogForMode(
+                                        logId = existing.id,
+                                        userId = session.userId,
+                                        newAttachments = newAttachments,
+                                        mode = mode
+                                    ) ?: existing
+                                    val apiResp = buildLogApiResponse(updatedLog, session.userId, mode)
+                                    emitWorkspaceEvent(session.userId, "log.updated")
+                                    call.respond(LogMutationResponse(success = true, log = apiResp))
+                                }
+
+                                delete("/logs/{id}/attachments/{attachmentId}") {
+                                    val session = call.resolvedSession()!!
+                                    val mode = getCurrentMode(session)
+                                    val logId = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
+                                    val attachmentId = call.parameters["attachmentId"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
+                                    if (mode == DatabaseMode.SUPABASE) {
+                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Attachments are only supported in Local SQLite mode"))
+                                        return@delete
+                                    }
+                                    val updatedLog = repository.deleteAttachmentByIdForMode(
+                                        logId = logId,
+                                        attachmentId = attachmentId,
+                                        userId = session.userId,
+                                        mode = mode,
+                                        filesDir = filesDir
+                                    )
+                                    if (updatedLog != null) {
+                                        val apiResp = buildLogApiResponse(updatedLog, session.userId, mode)
+                                        emitWorkspaceEvent(session.userId, "log.updated")
+                                        call.respond(LogMutationResponse(success = true, log = apiResp))
+                                    } else {
+                                        call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
                                     }
                                 }
 
@@ -1653,31 +2052,33 @@ class LogServerService : Service() {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val logId = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
-                                    withSupabaseSession(session) {
-                                        val log = repository.getLogByIdForMode(logId, session.userId, mode)
-                                        if (log != null && log.userId == session.userId) {
-                                            if (!log.attachmentPath.isNullOrBlank()) {
-                                                try {
-                                                    val file = File(log.attachmentPath)
-                                                    if (file.canonicalFile.toPath().startsWith(filesDir.canonicalFile.toPath())) {
-                                                        file.delete()
-                                                    }
-                                                } catch (_: Exception) {
-                                                    // ignore
-                                                }
-                                            }
-                                            val updatedLog = log.copy(
-                                                attachmentName = null,
-                                                attachmentPath = null,
-                                                attachmentSize = null,
-                                                updatedAt = System.currentTimeMillis()
-                                            )
-                                            repository.updateLogForMode(updatedLog, null, mode)
-                                            val apiResp = buildLogApiResponse(updatedLog, session.userId, mode)
-                                            call.respond(LogMutationResponse(success = true, log = apiResp))
-                                        } else {
-                                            call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
-                                        }
+                                    if (mode == DatabaseMode.SUPABASE) {
+                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Attachments are only supported in Local SQLite mode"))
+                                        return@delete
+                                    }
+                                    val attachmentId = call.request.queryParameters["attachment_id"]?.trim()?.takeIf { it.isNotEmpty() }
+                                    val updatedLog = if (attachmentId != null) {
+                                        repository.deleteAttachmentByIdForMode(
+                                            logId = logId,
+                                            attachmentId = attachmentId,
+                                            userId = session.userId,
+                                            mode = mode,
+                                            filesDir = filesDir
+                                        )
+                                    } else {
+                                        repository.deleteAllAttachmentsForLogForMode(
+                                            logId = logId,
+                                            userId = session.userId,
+                                            mode = mode,
+                                            filesDir = filesDir
+                                        )
+                                    }
+                                    if (updatedLog != null) {
+                                        val apiResp = buildLogApiResponse(updatedLog, session.userId, mode)
+                                        emitWorkspaceEvent(session.userId, "log.updated")
+                                        call.respond(LogMutationResponse(success = true, log = apiResp))
+                                    } else {
+                                        call.respond(HttpStatusCode.NotFound, ErrorResponse("Log not found"))
                                     }
                                 }
 
@@ -1685,8 +2086,24 @@ class LogServerService : Service() {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     val format = call.request.queryParameters["format"] ?: "json"
+                                    val q = call.request.queryParameters["q"] ?: ""
+                                    val tagId = call.request.queryParameters["tag_id"] ?: ""
+                                    val rawCatId = call.request.queryParameters["category_id"] ?: ""
+                                    val catId = if (rawCatId.equals("uncategorized", ignoreCase = true)) {
+                                        "__uncategorized__"
+                                    } else {
+                                        rawCatId
+                                    }
+                                    val pinned = call.request.queryParameters["pinned"] == "true"
                                     val logs = withSupabaseSession(session) {
-                                        repository.getFilteredLogsForMode(session.userId, mode).first()
+                                        repository.getFilteredLogsForMode(
+                                            userId = session.userId,
+                                            mode = mode,
+                                            search = q,
+                                            tagId = tagId,
+                                            categoryId = catId,
+                                            pinned = pinned
+                                        ).first()
                                     }
 
                                     if (format == "csv") {
@@ -1899,6 +2316,7 @@ class LogServerService : Service() {
                                         buildLogApiResponse(log.copy(id = id), session.userId, mode)
                                     }
                                     _logFlow.emit(apiResponse)
+                                    emitWorkspaceEvent(session.userId, "log.created")
                                     call.respond(HttpStatusCode.Created, apiResponse)
                                 }
 
@@ -1941,6 +2359,7 @@ class LogServerService : Service() {
                                                 total_tags = allTagsCount,
                                                 active_days = days.size,
                                                 pinned_logs = pinnedCount,
+                                                active_tags = tags.count { it.count > 0 },
                                                 by_tag = tags.map { TagCountApiResponse(it.tagId, it.tagName, it.tagColor, it.count) },
                                                 by_category = cats.map { CategoryCountApiResponse(it.categoryId, it.categoryName, it.categoryColor, it.count) },
                                                 by_day = days.map { DayCountApiResponse(it.day, it.count) }

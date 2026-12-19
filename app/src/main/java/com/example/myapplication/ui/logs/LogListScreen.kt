@@ -64,10 +64,13 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.myapplication.R
 import com.example.myapplication.data.LogWithCategory
+import com.example.myapplication.data.effectiveAttachments
 import com.example.myapplication.data.model.Category
 import com.example.myapplication.data.model.DatabaseMode
+import com.example.myapplication.data.model.LogAttachment
 import com.example.myapplication.data.model.LogEntry
 import com.example.myapplication.data.model.Tag
+import com.example.myapplication.data.supabase.SupabaseConnectionStatus
 import com.example.myapplication.service.LogServerService
 import com.example.myapplication.ui.components.LogsSkeletonList
 import com.example.myapplication.ui.theme.GeistFontFamily
@@ -100,9 +103,12 @@ fun LogListScreen(
 
     val context = LocalContext.current
     val databaseMode by viewModel.databaseMode.collectAsState()
+    val supabaseConnectionStatus by viewModel.supabaseConnectionStatus.collectAsState()
     val supabaseError by viewModel.supabaseError.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val isSwitchingDatabase by viewModel.isSwitchingDatabase.collectAsState()
+    val databaseSwitchError by viewModel.databaseSwitchError.collectAsState()
+    val currentUsername by viewModel.currentUsername.collectAsState()
     val isLoadingLogs = logsUiState is LogsUiState.Loading || isSwitchingDatabase || isRefreshing
     val toastState by viewModel.toastState.collectAsState()
     val mustChangePassword by viewModel.mustChangePassword.collectAsState()
@@ -115,10 +121,17 @@ fun LogListScreen(
     var showComposerOverlay by remember { mutableStateOf(false) }
     var editingLog by remember { mutableStateOf<LogWithCategory?>(null) }
     var logToDelete by remember { mutableStateOf<LogEntry?>(null) }
+    var showDbDialog by remember { mutableStateOf(false) }
     var selectedLogIds by remember { mutableStateOf(emptySet<String>()) }
     var showBulkCategoryDialog by remember { mutableStateOf(false) }
     var showBulkTagDialog by remember { mutableStateOf(false) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(databaseMode) {
+        if (databaseMode == DatabaseMode.SUPABASE) {
+            viewModel.checkSupabaseConnection()
+        }
+    }
 
     val selectedLogs = remember(logs, selectedLogIds) {
         logs.filter { it.log.id in selectedLogIds }
@@ -217,7 +230,7 @@ fun LogListScreen(
             log = target,
             onDismiss = { logToDelete = null },
             onConfirm = {
-                viewModel.deleteLog(it)
+                viewModel.deleteLog(it, filesDir = context.filesDir)
                 logToDelete = null
             }
         )
@@ -257,10 +270,23 @@ fun LogListScreen(
             onDismiss = { showBulkDeleteDialog = false },
             onConfirm = {
                 showBulkDeleteDialog = false
-                viewModel.bulkDeleteLogs(selectedLogs) {
+                viewModel.bulkDeleteLogs(selectedLogs, filesDir = context.filesDir) {
                     selectedLogIds = emptySet()
                 }
             }
+        )
+    }
+
+    if (showDbDialog) {
+        DatabaseSourceDialog(
+            viewModel = viewModel,
+            context = context,
+            databaseMode = databaseMode,
+            supabaseConnectionStatus = supabaseConnectionStatus,
+            isSwitchingDatabase = isSwitchingDatabase,
+            databaseSwitchError = databaseSwitchError,
+            currentUsername = currentUsername,
+            onDismiss = { showDbDialog = false }
         )
     }
 
@@ -320,6 +346,10 @@ fun LogListScreen(
                     onToggleSelectAll = {
                         selectedLogIds = if (allSelected) emptySet() else logs.map { it.log.id }.toSet()
                     },
+                    databaseMode = databaseMode,
+                    supabaseConnectionStatus = supabaseConnectionStatus,
+                    supabaseError = supabaseError,
+                    onDatabaseBadgeClick = { showDbDialog = true },
                     isServerRunning = isServerRunning,
                     activeServerPort = activeServerPort,
                     onToggleServer = { toggleServer() },
@@ -551,8 +581,8 @@ fun LogListScreen(
                                     },
                                     onCopyClick = { viewModel.showToast("Log copied") },
                                     onDeleteClick = { logToDelete = logWithCat.log },
-                                    onDownloadClick = { path ->
-                                        downloadAttachment(context, path, logWithCat.log.attachmentName, viewModel)
+                                    onDownloadClick = { att ->
+                                        downloadAttachment(context, att.filePath, att.fileName, viewModel)
                                     }
                                 )
                             }
@@ -636,6 +666,10 @@ private fun ObsidianFeedHeader(
     allSelected: Boolean,
     onClearSelection: () -> Unit,
     onToggleSelectAll: () -> Unit,
+    databaseMode: DatabaseMode,
+    supabaseConnectionStatus: SupabaseConnectionStatus,
+    supabaseError: String?,
+    onDatabaseBadgeClick: () -> Unit,
     isServerRunning: Boolean,
     activeServerPort: Int,
     onToggleServer: () -> Unit,
@@ -678,7 +712,7 @@ private fun ObsidianFeedHeader(
                         onToggleSelectAll = onToggleSelectAll
                     )
                 } else {
-                    // Row 1: Terminal Brand + Server Status Pill + Tools Hub Button
+                    // Row 1: Terminal Brand + Database Source Badge + Server Status Pill + Tools Hub Button
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -686,9 +720,31 @@ private fun ObsidianFeedHeader(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val isSupabase = databaseMode == DatabaseMode.SUPABASE
+                        val isChecking = isSupabase && supabaseConnectionStatus is SupabaseConnectionStatus.Checking
+                        val isCloudError = isSupabase && (
+                            !supabaseError.isNullOrBlank() ||
+                                supabaseConnectionStatus is SupabaseConnectionStatus.Disconnected ||
+                                supabaseConnectionStatus is SupabaseConnectionStatus.SessionRequired ||
+                                supabaseConnectionStatus is SupabaseConnectionStatus.NotConfigured
+                            )
+                        val dotColor = when {
+                            !isSupabase -> MaterialTheme.colorScheme.primary
+                            isChecking -> Color(0xFFF59E0B)
+                            isCloudError -> MaterialTheme.colorScheme.error
+                            else -> Color(0xFF10B981)
+                        }
+                        val badgeText = if (isSupabase) "Supabase" else "Local"
+
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onDatabaseBadgeClick)
+                                .padding(end = 6.dp)
+                                .testTag("header_db_source_pill")
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.ic_logbook_mark_dark),
@@ -696,13 +752,34 @@ private fun ObsidianFeedHeader(
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.size(30.dp)
                             )
-                            Text(
-                                text = "Logbook",
-                                fontFamily = SpaceGroteskFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 17.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = "Logbook",
+                                    fontFamily = SpaceGroteskFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 17.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                    )
+                                    Text(
+                                        text = badgeText,
+                                        fontFamily = GeistFontFamily,
+                                        fontSize = 11.sp,
+                                        color = if (isCloudError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
 
                         Row(
@@ -1213,7 +1290,7 @@ private fun ObsidianLogCard(
     onEditClick: () -> Unit,
     onCopyClick: () -> Unit,
     onDeleteClick: () -> Unit,
-    onDownloadClick: (String) -> Unit
+    onDownloadClick: (LogAttachment) -> Unit
 ) {
     val log = logWithCat.log
     val catName = logWithCat.categoryName ?: "Uncategorized"
@@ -1479,39 +1556,199 @@ private fun ObsidianLogCard(
                 )
             }
 
-            // Attachment Download Chip (when attachment exists)
-            if (log.attachmentPath != null) {
-                val displayAttachmentName = FileUtils.resolveLegacyDisplayName(
-                    storedFileName = log.attachmentPath.substringAfterLast("/"),
-                    attachmentName = log.attachmentName
-                )
+            // Attachment Download Chips (single file: direct download; multi-file: first filename + "+N" button opening all-files dialog)
+            val attachments = remember(logWithCat) { logWithCat.effectiveAttachments() }
+            if (attachments.isNotEmpty()) {
                 val attachmentIconColor = resolveAttachmentIconColor()
                 val attachmentNameColor = resolveAttachmentTextColor()
-                Surface(
-                    onClick = { onDownloadClick(log.attachmentPath) },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.widthIn(max = 260.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                if (attachments.size == 1) {
+                    val att = attachments.first()
+                    val displayAttachmentName = FileUtils.resolveLegacyDisplayName(
+                        storedFileName = att.filePath.substringAfterLast("/"),
+                        attachmentName = att.fileName
+                    )
+                    val sizeLabel = FileUtils.formatFileSize(att.fileSize)
+                    Surface(
+                        onClick = { onDownloadClick(att) },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.widthIn(max = 300.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Download,
-                            contentDescription = "Save attachment",
-                            tint = attachmentIconColor,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = displayAttachmentName,
-                            fontFamily = SpaceMonoFontFamily,
-                            fontSize = 11.sp,
-                            color = attachmentNameColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = "Save $displayAttachmentName",
+                                tint = attachmentIconColor,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (sizeLabel.isNotEmpty()) "$displayAttachmentName · $sizeLabel" else displayAttachmentName,
+                                fontFamily = SpaceMonoFontFamily,
+                                fontSize = 11.sp,
+                                color = attachmentNameColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    val firstAtt = attachments.first()
+                    val firstDisplayName = FileUtils.resolveLegacyDisplayName(
+                        storedFileName = firstAtt.filePath.substringAfterLast("/"),
+                        attachmentName = firstAtt.fileName
+                    )
+                    var showAllAttachmentsDialog by remember(log.id, attachments.size) { mutableStateOf(false) }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            onClick = { onDownloadClick(firstAtt) },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f, fill = false)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "Save $firstDisplayName",
+                                    tint = attachmentIconColor,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = firstDisplayName,
+                                    fontFamily = SpaceMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    color = attachmentNameColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { showAllAttachmentsDialog = true },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.testTag("log_attachments_more_${log.id}")
+                        ) {
+                            Text(
+                                text = "+${attachments.size - 1}",
+                                fontFamily = SpaceMonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    if (showAllAttachmentsDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showAllAttachmentsDialog = false },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(20.dp),
+                            title = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AttachFile,
+                                        contentDescription = null,
+                                        tint = attachmentIconColor,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Attachments (${attachments.size})",
+                                        fontFamily = SpaceGroteskFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 17.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            },
+                            text = {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 320.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    attachments.forEach { att ->
+                                        val displayAttachmentName = FileUtils.resolveLegacyDisplayName(
+                                            storedFileName = att.filePath.substringAfterLast("/"),
+                                            attachmentName = att.fileName
+                                        )
+                                        val sizeLabel = FileUtils.formatFileSize(att.fileSize)
+                                        Surface(
+                                            onClick = { onDownloadClick(att) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.InsertDriveFile,
+                                                    contentDescription = null,
+                                                    tint = attachmentIconColor,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = displayAttachmentName,
+                                                        fontFamily = SpaceMonoFontFamily,
+                                                        fontSize = 12.sp,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (sizeLabel.isNotEmpty()) {
+                                                        Text(
+                                                            text = sizeLabel,
+                                                            fontFamily = SpaceMonoFontFamily,
+                                                            fontSize = 10.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                Icon(
+                                                    imageVector = Icons.Default.Download,
+                                                    contentDescription = "Download $displayAttachmentName",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showAllAttachmentsDialog = false }) {
+                                    Text("Close")
+                                }
+                            }
                         )
                     }
                 }

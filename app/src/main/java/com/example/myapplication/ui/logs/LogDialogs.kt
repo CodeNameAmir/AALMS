@@ -263,7 +263,7 @@ fun DatabaseSourceDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Choose whether to store and query logs in local SQLite or Supabase Cloud (PostgreSQL).",
+                    text = "Choose whether to store and query logs in local SQLite or Supabase (PostgreSQL).",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp
                 )
@@ -293,7 +293,7 @@ fun DatabaseSourceDialog(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text("Local Database (SQLite)", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
-                            Text("Stored on device (Room) • Offline", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Stored on device (SQLite)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -350,7 +350,7 @@ fun DatabaseSourceDialog(
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Supabase Cloud (PostgreSQL)", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
+                            Text("Supabase (PostgreSQL)", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
                             Text(statusDesc, fontSize = 11.sp, color = statusColor)
                         }
                     }

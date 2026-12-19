@@ -2,16 +2,37 @@ package com.example.myapplication.data
 
 import com.example.myapplication.data.model.Category
 import com.example.myapplication.data.model.DatabaseMode
+import com.example.myapplication.data.model.ExternalLogEntry
+import com.example.myapplication.data.model.LogAttachment
 import com.example.myapplication.data.model.LogEntry
 import com.example.myapplication.data.model.Tag
 import com.example.myapplication.data.model.User
 import com.example.myapplication.data.supabase.SupabaseConnectionStatus
 import com.example.myapplication.data.supabase.SupabaseLogService
 import com.example.myapplication.data.supabase.SupabaseManager
+import com.example.myapplication.util.ExistingLogFingerprint
+import com.example.myapplication.util.FileUtils
 import com.example.myapplication.util.ImportExportUtils
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
+import java.io.File
 import java.util.UUID
+
+data class ImportPreviewEntry(
+    val message: String,
+    val categoryName: String?,
+    val tags: List<String>
+)
+
+data class UnifiedImportResult(
+    val imported: Int,
+    val skipped: Int,
+    val failed: Int,
+    val categories: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val preview: List<ImportPreviewEntry> = emptyList(),
+    val errors: List<String> = emptyList()
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LogRepository(
@@ -136,48 +157,106 @@ class LogRepository(
         }
     }
 
-    suspend fun insertLog(log: LogEntry, tagIds: List<String> = emptyList()): String {
+    private fun syncLogPrimaryAttachmentFields(log: LogEntry, attachments: List<LogAttachment>): LogEntry {
+        val first = attachments.firstOrNull()
+        return log.copy(
+            attachmentName = first?.fileName,
+            attachmentPath = first?.filePath,
+            attachmentSize = first?.fileSize
+        )
+    }
+
+    private suspend fun cleanupLocalLogFiles(logId: String, legacyPath: String?, filesDir: File?) {
+        if (filesDir == null) return
+        val attachments = logDao.getAttachmentsForLog(logId)
+        attachments.forEach { FileUtils.deleteInternalFile(filesDir, it.filePath) }
+        FileUtils.deleteInternalFile(filesDir, legacyPath)
+    }
+
+    suspend fun insertLog(
+        log: LogEntry,
+        tagIds: List<String> = emptyList(),
+        attachments: List<LogAttachment>? = null
+    ): String {
         val mode = userManager.databaseMode.first()
         val finalLog = if (log.id.isBlank()) log.copy(id = UUID.randomUUID().toString()) else log
         return if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.insertLog(finalLog, tagIds)
         } else {
-            logDao.insertLog(finalLog)
+            val effectiveAttachments = (attachments ?: if (!finalLog.attachmentPath.isNullOrBlank()) {
+                listOf(
+                    LogAttachment(
+                        logId = finalLog.id,
+                        userId = finalLog.userId,
+                        fileName = finalLog.attachmentName ?: finalLog.attachmentPath.substringAfterLast('/'),
+                        filePath = finalLog.attachmentPath,
+                        fileSize = finalLog.attachmentSize ?: 0L,
+                        createdAt = finalLog.createdAt
+                    )
+                )
+            } else {
+                emptyList()
+            }).map { it.copy(logId = finalLog.id, userId = finalLog.userId) }
+
+            val syncedLog = syncLogPrimaryAttachmentFields(finalLog, effectiveAttachments)
+            logDao.insertLog(syncedLog)
             if (tagIds.isNotEmpty()) {
-                logDao.replaceTagsForLog(finalLog.id, tagIds, finalLog.userId)
+                logDao.replaceTagsForLog(syncedLog.id, tagIds, syncedLog.userId)
             }
-            finalLog.id
+            if (effectiveAttachments.isNotEmpty()) {
+                logDao.replaceAttachmentsForLog(syncedLog.id, effectiveAttachments)
+            }
+            syncedLog.id
         }
     }
 
-    suspend fun updateLog(log: LogEntry, tagIds: List<String>? = null) {
+    suspend fun updateLog(
+        log: LogEntry,
+        tagIds: List<String>? = null,
+        attachments: List<LogAttachment>? = null
+    ) {
         val mode = userManager.databaseMode.first()
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.updateLog(log, tagIds)
         } else {
-            logDao.updateLog(log)
+            val syncedLog = if (attachments != null) {
+                syncLogPrimaryAttachmentFields(log, attachments)
+            } else {
+                log
+            }
+            logDao.updateLog(syncedLog)
             if (tagIds != null) {
-                logDao.replaceTagsForLog(log.id, tagIds, log.userId)
+                logDao.replaceTagsForLog(syncedLog.id, tagIds, syncedLog.userId)
+            }
+            if (attachments != null) {
+                logDao.replaceAttachmentsForLog(
+                    syncedLog.id,
+                    attachments.map { it.copy(logId = syncedLog.id, userId = syncedLog.userId) }
+                )
             }
         }
     }
 
-    suspend fun deleteLog(log: LogEntry) {
+    suspend fun deleteLog(log: LogEntry, filesDir: File? = null) {
         val mode = userManager.databaseMode.first()
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.deleteLogById(log.id, log.userId)
         } else {
+            cleanupLocalLogFiles(log.id, log.attachmentPath, filesDir)
             logDao.deleteLog(log)
         }
     }
 
-    suspend fun deleteLogById(id: String) {
+    suspend fun deleteLogById(id: String, filesDir: File? = null) {
         val mode = userManager.databaseMode.first()
         val userId = userManager.loggedInUserId.first() ?: return
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.deleteLogById(id, userId)
         } else {
-            logDao.getLogById(id)?.let { logDao.deleteLog(it) }
+            logDao.getLogById(id)?.let {
+                cleanupLocalLogFiles(it.id, it.attachmentPath, filesDir)
+                logDao.deleteLog(it)
+            }
         }
     }
 
@@ -220,8 +299,23 @@ class LogRepository(
     }
 
     suspend fun bulkSetPinned(logs: List<LogWithCategory>, pinned: Boolean): Int {
+        return bulkSetPinnedForMode(logs, pinned, userManager.databaseMode.first())
+    }
+
+    suspend fun bulkSetCategory(logs: List<LogWithCategory>, categoryId: String?): Int {
+        return bulkSetCategoryForMode(logs, categoryId, userManager.databaseMode.first())
+    }
+
+    suspend fun bulkModifyTag(logs: List<LogWithCategory>, tagId: String, add: Boolean): Int {
+        return bulkModifyTagForMode(logs, tagId, add, userManager.databaseMode.first())
+    }
+
+    suspend fun bulkDeleteLogs(logs: List<LogWithCategory>, filesDir: File? = null): Int {
+        return bulkDeleteLogsForMode(logs, userManager.databaseMode.first(), filesDir)
+    }
+
+    suspend fun bulkSetPinnedForMode(logs: List<LogWithCategory>, pinned: Boolean, mode: DatabaseMode): Int {
         if (logs.isEmpty()) return 0
-        val mode = userManager.databaseMode.first()
         val now = System.currentTimeMillis()
         var updated = 0
         for (item in logs) {
@@ -240,9 +334,8 @@ class LogRepository(
         return updated
     }
 
-    suspend fun bulkSetCategory(logs: List<LogWithCategory>, categoryId: String?): Int {
+    suspend fun bulkSetCategoryForMode(logs: List<LogWithCategory>, categoryId: String?, mode: DatabaseMode): Int {
         if (logs.isEmpty()) return 0
-        val mode = userManager.databaseMode.first()
         val now = System.currentTimeMillis()
         var updated = 0
         for (item in logs) {
@@ -263,9 +356,8 @@ class LogRepository(
         return updated
     }
 
-    suspend fun bulkModifyTag(logs: List<LogWithCategory>, tagId: String, add: Boolean): Int {
+    suspend fun bulkModifyTagForMode(logs: List<LogWithCategory>, tagId: String, add: Boolean, mode: DatabaseMode): Int {
         if (logs.isEmpty()) return 0
-        val mode = userManager.databaseMode.first()
         val now = System.currentTimeMillis()
         var updated = 0
         for (item in logs) {
@@ -289,14 +381,20 @@ class LogRepository(
         return updated
     }
 
-    suspend fun bulkDeleteLogs(logs: List<LogWithCategory>): Int {
+    suspend fun bulkDeleteLogsForMode(
+        logs: List<LogWithCategory>,
+        mode: DatabaseMode,
+        filesDir: File? = null
+    ): Int {
         if (logs.isEmpty()) return 0
-        val mode = userManager.databaseMode.first()
         var deleted = 0
         for (item in logs) {
             if (mode == DatabaseMode.SUPABASE) {
                 supabaseLogService.deleteLogById(item.log.id, item.log.userId, refreshAfter = false)
             } else {
+                if (filesDir != null) {
+                    item.effectiveAttachments().forEach { FileUtils.deleteInternalFile(filesDir, it.filePath) }
+                }
                 logDao.deleteLog(item.log)
             }
             deleted++
@@ -305,6 +403,174 @@ class LogRepository(
             supabaseLogService.refreshWorkspaceCache()
         }
         return deleted
+    }
+
+    suspend fun importLogsForMode(
+        userId: String,
+        entries: List<ExternalLogEntry>,
+        mode: DatabaseMode,
+        fallbackToGeneralCategory: Boolean = false
+    ): UnifiedImportResult {
+        if (entries.isEmpty()) {
+            return UnifiedImportResult(imported = 0, skipped = 0, failed = 0)
+        }
+        if (mode == DatabaseMode.SUPABASE) {
+            val res = supabaseLogService.importLogsToCmsDetailed(entries)
+            return UnifiedImportResult(
+                imported = res.imported,
+                skipped = res.skipped,
+                failed = res.failed,
+                categories = res.categories,
+                tags = res.tags,
+                preview = res.preview.map {
+                    ImportPreviewEntry(
+                        message = it.message,
+                        categoryName = it.categoryName,
+                        tags = it.tags
+                    )
+                },
+                errors = res.errors
+            )
+        }
+
+        val existingLogs = logDao.getFilteredLogs(userId, "", "", "").first()
+        val existingFingerprints = existingLogs.map {
+            ExistingLogFingerprint(
+                id = it.log.id,
+                message = it.log.message,
+                categoryName = it.categoryName,
+                tagNames = it.tags.map { t -> t.name },
+                createdAtMillis = it.log.createdAt
+            )
+        }
+        val partition = ImportExportUtils.partitionImportRecords(entries, existingFingerprints)
+        val categories = logDao.getAllCategoriesList(userId).toMutableList()
+        val tags = logDao.getAllTagsList(userId).toMutableList()
+        val existingIds = existingLogs.map { it.log.id }.toHashSet()
+
+        var imported = 0
+        var failed = partition.invalidCount
+        val errors = partition.errors.toMutableList()
+        val usedCategories = linkedSetOf<String>()
+        val usedTags = linkedSetOf<String>()
+        val preview = mutableListOf<ImportPreviewEntry>()
+
+        for (extLog in partition.toImport) {
+            try {
+                var catId: String? = null
+                var resolvedCatName: String? = null
+
+                if (!extLog.categoryId.isNullOrBlank()) {
+                    val byId = categories.find { it.id == extLog.categoryId }
+                    if (byId != null) {
+                        catId = byId.id
+                        resolvedCatName = byId.name
+                    }
+                }
+
+                if (catId == null && !extLog.categoryName.isNullOrBlank() && !extLog.categoryName.equals("Uncategorized", ignoreCase = true)) {
+                    val cleanCatName = extLog.categoryName.trim()
+                    val match = categories.find { it.name.equals(cleanCatName, ignoreCase = true) }
+                    if (match != null) {
+                        catId = match.id
+                        resolvedCatName = match.name
+                    } else {
+                        val newCat = Category(
+                            id = UUID.randomUUID().toString(),
+                            userId = userId,
+                            name = cleanCatName,
+                            color = extLog.categoryColor?.takeIf { it.isNotBlank() } ?: "#3b82f6"
+                        )
+                        logDao.insertCategory(newCat)
+                        categories.add(newCat)
+                        catId = newCat.id
+                        resolvedCatName = newCat.name
+                    }
+                }
+
+                if (catId == null && fallbackToGeneralCategory) {
+                    val fallbackCat = categories.find { it.name.equals("General", ignoreCase = true) }
+                        ?: categories.firstOrNull()
+                    if (fallbackCat != null) {
+                        catId = fallbackCat.id
+                        resolvedCatName = fallbackCat.name
+                    }
+                }
+
+                val cleanTags = extLog.tags
+                    .map { it.trim().removePrefix("#").trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                val resolvedTagIds = cleanTags.map { cleanName ->
+                    val existingTag = tags.find { it.name.equals(cleanName, ignoreCase = true) }
+                    if (existingTag != null) {
+                        existingTag.id
+                    } else {
+                        val newTag = Tag(
+                            id = UUID.randomUUID().toString(),
+                            userId = userId,
+                            name = cleanName,
+                            color = "#64748b"
+                        )
+                        logDao.insertTag(newTag)
+                        tags.add(newTag)
+                        newTag.id
+                    }
+                }
+
+                val createdTs = ImportExportUtils.parseTimestamp(extLog.createdAt)
+                val updatedTs = ImportExportUtils.parseTimestampOrNull(extLog.updatedAt) ?: createdTs
+
+                val preferredId = extLog.id?.trim()?.takeIf { it.isNotEmpty() && !existingIds.contains(it) && logDao.getLogById(it) == null }
+                val finalId = preferredId ?: UUID.randomUUID().toString()
+                existingIds.add(finalId)
+
+                val log = LogEntry(
+                    id = finalId,
+                    userId = userId,
+                    message = extLog.message,
+                    categoryId = catId,
+                    pinned = extLog.pinned,
+                    createdAt = createdTs,
+                    updatedAt = updatedTs,
+                    attachmentName = extLog.attachmentName,
+                    attachmentPath = extLog.attachmentPath,
+                    attachmentSize = extLog.attachmentSize
+                )
+                logDao.insertLog(log)
+                if (resolvedTagIds.isNotEmpty()) {
+                    logDao.replaceTagsForLog(log.id, resolvedTagIds, userId)
+                }
+
+                imported++
+                if (!resolvedCatName.isNullOrBlank()) usedCategories.add(resolvedCatName)
+                usedTags.addAll(cleanTags)
+                if (preview.size < 50) {
+                    preview.add(
+                        ImportPreviewEntry(
+                            message = extLog.message,
+                            categoryName = resolvedCatName,
+                            tags = cleanTags
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                failed++
+                if (errors.size < 20) {
+                    errors.add(e.localizedMessage ?: "Failed to import entry")
+                }
+            }
+        }
+
+        return UnifiedImportResult(
+            imported = imported,
+            skipped = partition.skippedCount,
+            failed = failed,
+            categories = usedCategories.toList(),
+            tags = usedTags.toList(),
+            preview = preview,
+            errors = errors
+        )
     }
 
     suspend fun insertCategory(category: Category): String {
@@ -616,12 +882,120 @@ class LogRepository(
         }
     }
 
-    suspend fun deleteLogByIdForMode(id: String, userId: String, mode: DatabaseMode) {
+    suspend fun deleteLogByIdForMode(id: String, userId: String, mode: DatabaseMode, filesDir: File? = null) {
         if (mode == DatabaseMode.SUPABASE) {
             supabaseLogService.deleteLogById(id, userId)
         } else {
-            logDao.getLogById(id)?.let { logDao.deleteLog(it) }
+            logDao.getLogById(id)?.let {
+                cleanupLocalLogFiles(it.id, it.attachmentPath, filesDir)
+                logDao.deleteLog(it)
+            }
         }
+    }
+
+    suspend fun getAttachmentsForLogForMode(logId: String, mode: DatabaseMode): List<LogAttachment> {
+        return if (mode == DatabaseMode.SUPABASE) {
+            emptyList()
+        } else {
+            logDao.getAttachmentsForLog(logId)
+        }
+    }
+
+    suspend fun addAttachmentsForLogForMode(
+        logId: String,
+        userId: String,
+        newAttachments: List<LogAttachment>,
+        mode: DatabaseMode
+    ): LogEntry? {
+        if (mode == DatabaseMode.SUPABASE) return null
+        val log = logDao.getLogById(logId) ?: return null
+        if (log.userId != userId) return null
+
+        val existing = logDao.getAttachmentsForLog(logId).toMutableList()
+        if (existing.isEmpty() && !log.attachmentPath.isNullOrBlank()) {
+            val legacyAtt = LogAttachment(
+                logId = log.id,
+                userId = log.userId,
+                fileName = log.attachmentName ?: log.attachmentPath.substringAfterLast('/'),
+                filePath = log.attachmentPath,
+                fileSize = log.attachmentSize ?: 0L,
+                createdAt = log.createdAt
+            )
+            logDao.insertAttachment(legacyAtt)
+            existing.add(legacyAtt)
+        }
+
+        val normalizedNew = newAttachments.map {
+            it.copy(logId = log.id, userId = log.userId)
+        }
+        if (normalizedNew.isNotEmpty()) {
+            logDao.insertAttachments(normalizedNew)
+        }
+
+        val all = existing + normalizedNew
+        val updated = syncLogPrimaryAttachmentFields(
+            log.copy(updatedAt = System.currentTimeMillis()),
+            all
+        )
+        logDao.updateLog(updated)
+        return updated
+    }
+
+    suspend fun deleteAttachmentByIdForMode(
+        logId: String,
+        attachmentId: String,
+        userId: String,
+        mode: DatabaseMode,
+        filesDir: File? = null
+    ): LogEntry? {
+        if (mode == DatabaseMode.SUPABASE) return null
+        val log = logDao.getLogById(logId) ?: return null
+        if (log.userId != userId) return null
+
+        val target = logDao.getAttachmentById(attachmentId)?.takeIf { it.logId == logId }
+        if (target != null) {
+            logDao.deleteAttachmentById(target.id)
+            if (filesDir != null) {
+                FileUtils.deleteInternalFile(filesDir, target.filePath)
+            }
+        } else if (attachmentId == "legacy_${log.id}") {
+            if (filesDir != null) {
+                FileUtils.deleteInternalFile(filesDir, log.attachmentPath)
+            }
+        }
+
+        val remaining = logDao.getAttachmentsForLog(logId)
+        val updated = syncLogPrimaryAttachmentFields(
+            log.copy(updatedAt = System.currentTimeMillis()),
+            remaining
+        )
+        logDao.updateLog(updated)
+        return updated
+    }
+
+    suspend fun deleteAllAttachmentsForLogForMode(
+        logId: String,
+        userId: String,
+        mode: DatabaseMode,
+        filesDir: File? = null
+    ): LogEntry? {
+        if (mode == DatabaseMode.SUPABASE) return null
+        val log = logDao.getLogById(logId) ?: return null
+        if (log.userId != userId) return null
+
+        if (filesDir != null) {
+            logDao.getAttachmentsForLog(logId).forEach { FileUtils.deleteInternalFile(filesDir, it.filePath) }
+            FileUtils.deleteInternalFile(filesDir, log.attachmentPath)
+        }
+        logDao.deleteAttachmentsForLog(logId)
+        val updated = log.copy(
+            attachmentName = null,
+            attachmentPath = null,
+            attachmentSize = null,
+            updatedAt = System.currentTimeMillis()
+        )
+        logDao.updateLog(updated)
+        return updated
     }
 
     suspend fun getLogByIdForMode(id: String, userId: String, mode: DatabaseMode): LogEntry? {

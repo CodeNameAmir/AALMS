@@ -87,4 +87,134 @@ class ImportExportUtilsTest {
         assertEquals("log-2", parsed[0].id)
         assertEquals("Line one\nLine two with \"quotes\"", parsed[0].message)
     }
+
+    @Test
+    fun testImportFromJsonContent_ObjectTagsAndCategoriesMap() {
+        val json = """
+            {
+              "exported_at": "2026-07-04T12:00:00Z",
+              "categories": [
+                { "id": "cat-1", "name": "Deploy", "color": "#10b981" }
+              ],
+              "logs": [
+                {
+                  "id": "log-100",
+                  "message": "Released v2.1.0",
+                  "category_id": "cat-1",
+                  "tags": [{"id": "t1", "name": "prod", "color": "#ef4444"}, "nginx"],
+                  "pinned": true,
+                  "created_at": "2026-07-04T10:49:02.500Z"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = ImportExportUtils.importFromJsonContent(json)
+        assertNotNull(parsed)
+        assertEquals(1, parsed!!.size)
+        val entry = parsed[0]
+        assertEquals("log-100", entry.id)
+        assertEquals("Deploy", entry.categoryName)
+        assertEquals("#10b981", entry.categoryColor)
+        assertEquals(listOf("prod", "nginx"), entry.tags)
+        assertTrue(entry.pinned)
+    }
+
+    @Test
+    fun testParseTimestamp_NonUtcOffset() {
+        val ts = "2026-07-04T14:19:02.120+03:30"
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val expected = sdf.parse("2026-07-04T10:49:02.120Z")?.time ?: 0L
+        assertEquals(expected, ImportExportUtils.parseTimestampOrNull(ts))
+    }
+
+    @Test
+    fun testPartitionImportRecords_SkipsExistingAndDuplicates() {
+        val baseMillis = 1783162142750L
+        val existing = (1..18).map { i ->
+            ExistingLogFingerprint(
+                id = "existing-$i",
+                message = "Existing log entry #$i",
+                categoryName = "General",
+                tagNames = listOf("ops"),
+                createdAtMillis = baseMillis + i * 1000L
+            )
+        }
+
+        // 18 matching existing (mix of ID match, second-truncated timestamp match, and same message) + 3 new + 1 within-batch duplicate
+        val incoming = (1..18).map { i ->
+            com.example.myapplication.data.model.ExternalLogEntry(
+                id = if (i <= 9) "existing-$i" else null, // second half has no ID, matched via message + second timestamp
+                message = "  Existing log entry #$i ",
+                categoryName = "General",
+                tags = listOf("ops"),
+                createdAt = (baseMillis + i * 1000L - (baseMillis % 1000L)).toString() // truncated to whole second like CSV export
+            )
+        } + listOf(
+            com.example.myapplication.data.model.ExternalLogEntry(
+                message = "Brand new log A",
+                categoryName = "API",
+                tags = listOf("new"),
+                createdAt = "2026-07-05T09:00:00Z"
+            ),
+            com.example.myapplication.data.model.ExternalLogEntry(
+                message = "Brand new log B",
+                categoryName = "API",
+                tags = listOf("new"),
+                createdAt = "2026-07-05T09:01:00Z"
+            ),
+            com.example.myapplication.data.model.ExternalLogEntry(
+                message = "Brand new log C",
+                categoryName = "API",
+                tags = listOf("new"),
+                createdAt = "2026-07-05T09:02:00Z"
+            ),
+            com.example.myapplication.data.model.ExternalLogEntry(
+                message = "Brand new log C",
+                categoryName = "API",
+                tags = listOf("new"),
+                createdAt = "2026-07-05T09:02:00Z"
+            )
+        )
+
+        val result = ImportExportUtils.partitionImportRecords(incoming, existing)
+        assertEquals(3, result.toImport.size)
+        assertEquals(19, result.skippedCount)
+        assertEquals(0, result.invalidCount)
+        assertEquals(
+            listOf("Brand new log A", "Brand new log B", "Brand new log C"),
+            result.toImport.map { it.message }
+        )
+    }
+
+    @Test
+    fun testPartitionImportRecords_NoIdOrTimestampDedupsByMetadata() {
+        val existing = listOf(
+            ExistingLogFingerprint(
+                id = "id-1",
+                message = "Restarted nginx",
+                categoryName = "Ops",
+                tagNames = listOf("prod", "nginx"),
+                createdAtMillis = 1783162142000L
+            )
+        )
+        val incoming = listOf(
+            com.example.myapplication.data.model.ExternalLogEntry(
+                message = "Restarted nginx",
+                categoryName = "ops",
+                tags = listOf("#nginx", "PROD")
+            ),
+            com.example.myapplication.data.model.ExternalLogEntry(
+                message = "Restarted nginx",
+                categoryName = "Staging",
+                tags = listOf("nginx")
+            )
+        )
+        val result = ImportExportUtils.partitionImportRecords(incoming, existing)
+        assertEquals(1, result.toImport.size)
+        assertEquals(1, result.skippedCount)
+        assertEquals("Staging", result.toImport[0].categoryName)
+    }
 }

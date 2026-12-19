@@ -163,4 +163,29 @@ object FileUtils {
         }
         return "application/octet-stream"
     }
+
+    fun deleteInternalFile(filesDir: File, filePath: String?): Boolean {
+        if (filePath.isNullOrBlank()) return false
+        return try {
+            val file = File(filePath)
+            val baseCanonical = filesDir.canonicalFile.toPath()
+            if (file.canonicalFile.toPath().startsWith(baseCanonical) && file.exists() && file.isFile) {
+                file.delete()
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun formatFileSize(bytes: Long?): String {
+        if (bytes == null || bytes < 0L) return ""
+        return when {
+            bytes < 1024L -> "$bytes B"
+            bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+            bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+            else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+        }
+    }
 }

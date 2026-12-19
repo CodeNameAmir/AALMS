@@ -10,6 +10,7 @@ import com.example.myapplication.data.model.ExternalLogEntry
 import com.example.myapplication.data.model.LogEntry
 import com.example.myapplication.data.model.Tag
 import com.example.myapplication.data.model.User
+import com.example.myapplication.util.ExistingLogFingerprint
 import com.example.myapplication.util.ImportExportUtils
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.asContextElement
@@ -183,6 +184,22 @@ data class LbImportResponse(
     @SerialName("skipped") val skipped: Int = 0,
     @SerialName("failed") val failed: Int = 0,
     @SerialName("errors") val errors: List<String> = emptyList()
+)
+
+data class SupabaseImportPreviewItem(
+    val message: String,
+    val categoryName: String?,
+    val tags: List<String>
+)
+
+data class SupabaseImportDetailedResult(
+    val imported: Int,
+    val skipped: Int,
+    val failed: Int,
+    val categories: List<String>,
+    val tags: List<String>,
+    val preview: List<SupabaseImportPreviewItem>,
+    val errors: List<String>
 )
 
 @Serializable
@@ -1044,7 +1061,7 @@ class SupabaseLogService(
                 val allLogs = firstPage.logs.toMutableList()
                 val totalCount = firstPage.totalCount
                 var page = 2
-                val maxPages = 10
+                val maxPages = 50
                 while (allLogs.size < totalCount && page <= maxPages) {
                     val nextPage = callWorkspaceRpc(client, token, page = page, pageSize = pageSize)
                     if (nextPage.logs.isEmpty()) break
@@ -1288,13 +1305,19 @@ class SupabaseLogService(
         endDate: Long = 0
     ): Flow<List<LogWithCategory>> {
         fun filterList(items: List<LogWithCategory>): List<LogWithCategory> {
+            val cleanTagQuery = search.trim().removePrefix("#")
             return items.filter { item ->
                 val matchesSearch = search.isBlank() ||
                     item.log.message.contains(search, ignoreCase = true) ||
                     (item.categoryName?.contains(search, ignoreCase = true) == true) ||
-                    item.tags.any { it.name.contains(search, ignoreCase = true) }
+                    item.tags.any {
+                        it.name.contains(cleanTagQuery, ignoreCase = true) ||
+                            "#${it.name}".contains(search, ignoreCase = true)
+                    }
                 val matchesTag = tagId.isBlank() || item.tags.any { it.id == tagId }
-                val matchesCat = categoryId.isBlank() || item.log.categoryId == categoryId
+                val matchesCat = categoryId.isBlank() ||
+                    (categoryId == "__uncategorized__" && item.log.categoryId.isNullOrBlank()) ||
+                    item.log.categoryId == categoryId
                 val matchesPinned = !pinned || item.log.pinned
                 val matchesFile = !hasFile || !item.log.attachmentPath.isNullOrBlank()
                 val matchesStart = startDate == 0L || item.log.createdAt >= startDate
@@ -1426,52 +1449,123 @@ class SupabaseLogService(
     }
 
     suspend fun importLogsToCms(records: List<ExternalLogEntry>): LbImportResponse {
+        val detailed = importLogsToCmsDetailed(records)
+        return LbImportResponse(
+            imported = detailed.imported,
+            skipped = detailed.skipped,
+            failed = detailed.failed,
+            errors = detailed.errors
+        )
+    }
+
+    suspend fun importLogsToCmsDetailed(records: List<ExternalLogEntry>): SupabaseImportDetailedResult {
         val client = SupabaseManager.getClient()
             ?: throw IllegalStateException("Supabase is not configured.")
         val token = requireToken()
-        if (records.isEmpty()) return LbImportResponse()
+        if (records.isEmpty()) {
+            return SupabaseImportDetailedResult(
+                imported = 0,
+                skipped = 0,
+                failed = 0,
+                categories = emptyList(),
+                tags = emptyList(),
+                preview = emptyList(),
+                errors = emptyList()
+            )
+        }
+
+        val workspace = try {
+            fetchWorkspaceSnapshot("", forceRefresh = true)
+        } catch (_: Exception) {
+            null
+        }
+        val categoryNamesById = workspace?.categories?.associate { it.id to it.name } ?: emptyMap()
+        val existingFingerprints = workspace?.logs?.map { dto ->
+            ExistingLogFingerprint(
+                id = dto.id,
+                message = dto.message,
+                categoryName = dto.categoryName ?: dto.categoryId?.let { categoryNamesById[it] },
+                tagNames = dto.tags.map { it.name },
+                createdAtMillis = parseIsoOrNow(dto.createdAt)
+            )
+        } ?: emptyList()
+
+        val partition = ImportExportUtils.partitionImportRecords(records, existingFingerprints)
+        val candidateRecords = partition.toImport
 
         var totalImported = 0
-        var totalSkipped = 0
-        var totalFailed = 0
-        val errors = mutableListOf<String>()
+        var totalSkipped = partition.skippedCount
+        var totalFailed = partition.invalidCount
+        val errors = partition.errors.toMutableList()
+        val usedCategories = linkedSetOf<String>()
+        val usedTags = linkedSetOf<String>()
+        val preview = mutableListOf<SupabaseImportPreviewItem>()
 
-        records.chunked(500).forEach { chunk ->
-            val payload: JsonArray = buildJsonArray {
-                chunk.forEach { entry ->
-                    add(
-                        buildJsonObject {
-                            put("message", entry.message)
-                            val catName = entry.categoryName?.takeIf { it.isNotBlank() }
-                            if (catName != null) put("category", catName) else put("category", JsonNull)
-                            putJsonArray("tags") {
-                                entry.tags.forEach { add(it) }
+        if (candidateRecords.isNotEmpty()) {
+            candidateRecords.chunked(500).forEach { chunk ->
+                val payload: JsonArray = buildJsonArray {
+                    chunk.forEach { entry ->
+                        add(
+                            buildJsonObject {
+                                put("message", entry.message)
+                                val catName = entry.categoryName
+                                    ?.takeIf { it.isNotBlank() && !it.equals("Uncategorized", ignoreCase = true) }
+                                    ?: entry.categoryId?.let { categoryNamesById[it] }
+                                if (catName != null) put("category", catName) else put("category", JsonNull)
+                                putJsonArray("tags") {
+                                    entry.tags.forEach { add(it) }
+                                }
+                                put("pinned", entry.pinned)
+                                val createdIso = ImportExportUtils.parseTimestampOrNull(entry.createdAt)?.let { toIsoUtc(it) }
+                                    ?: entry.createdAt?.takeIf { it.isNotBlank() }
+                                if (createdIso != null) put("created_at", createdIso)
                             }
-                            put("pinned", entry.pinned)
-                            val created = entry.createdAt?.takeIf { it.isNotBlank() }
-                            if (created != null) put("created_at", created)
-                        }
+                        )
+                    }
+                }
+                val res = client.postgrest.rpc(
+                    function = "lb_import_logs",
+                    parameters = buildJsonObject {
+                        put("p_token", token)
+                        put("p_records", payload)
+                    }
+                ).decodeAs<LbImportResponse>()
+                totalImported += res.imported
+                totalSkipped += res.skipped
+                totalFailed += res.failed
+                errors.addAll(res.errors)
+            }
+
+            for (entry in candidateRecords) {
+                val catName = entry.categoryName?.takeIf { it.isNotBlank() }
+                    ?: entry.categoryId?.let { categoryNamesById[it] }
+                if (!catName.isNullOrBlank()) {
+                    usedCategories.add(catName)
+                }
+                val cleanTags = entry.tags.map { it.trim().removePrefix("#").trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                usedTags.addAll(cleanTags)
+                if (preview.size < 50) {
+                    preview.add(
+                        SupabaseImportPreviewItem(
+                            message = entry.message,
+                            categoryName = catName,
+                            tags = cleanTags
+                        )
                     )
                 }
             }
-            val res = client.postgrest.rpc(
-                function = "lb_import_logs",
-                parameters = buildJsonObject {
-                    put("p_token", token)
-                    put("p_records", payload)
-                }
-            ).decodeAs<LbImportResponse>()
-            totalImported += res.imported
-            totalSkipped += res.skipped
-            totalFailed += res.failed
-            errors.addAll(res.errors)
+            invalidateCacheAndRefresh()
         }
 
-        invalidateCacheAndRefresh()
-        return LbImportResponse(
+        return SupabaseImportDetailedResult(
             imported = totalImported,
             skipped = totalSkipped,
             failed = totalFailed,
+            categories = usedCategories.toList(),
+            tags = usedTags.toList(),
+            preview = preview,
             errors = errors
         )
     }

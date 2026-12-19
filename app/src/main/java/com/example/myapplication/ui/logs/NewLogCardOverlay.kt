@@ -40,7 +40,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.myapplication.data.LogWithCategory
+import com.example.myapplication.data.effectiveAttachments
 import com.example.myapplication.data.model.DatabaseMode
+import com.example.myapplication.data.model.LogAttachment
 import com.example.myapplication.data.model.LogEntry
 import com.example.myapplication.data.model.Tag
 import com.example.myapplication.ui.theme.GeistFontFamily
@@ -69,6 +71,7 @@ fun NewLogCardOverlay(
 ) {
     val categories by viewModel.allCategories.collectAsState()
     val allTags by viewModel.allTags.collectAsState()
+    val tagUsageCounts by viewModel.tagUsageCounts.collectAsState()
     val databaseMode by viewModel.databaseMode.collectAsState()
     val userId by viewModel.userId.collectAsState()
     val isSupabaseMode = databaseMode == DatabaseMode.SUPABASE
@@ -83,11 +86,15 @@ fun NewLogCardOverlay(
         mutableStateOf(existingLogWithCat?.tags?.map { it.id }?.toSet() ?: emptySet())
     }
     var tagInput by remember(visible, existingLog?.id) { mutableStateOf("") }
+    var showAllSuggestedTags by remember(visible, existingLog?.id) { mutableStateOf(false) }
     var pendingTagCreates by remember(visible, existingLog?.id) { mutableStateOf<Set<String>>(emptySet()) }
     var pinned by remember(visible, existingLog?.id) { mutableStateOf(existingLog?.pinned ?: false) }
-    var attachmentPath by remember(visible, existingLog?.id) { mutableStateOf(existingLog?.attachmentPath) }
-    var attachmentName by remember(visible, existingLog?.id) { mutableStateOf(existingLog?.attachmentName) }
-    var attachmentSize by remember(visible, existingLog?.id) { mutableStateOf(existingLog?.attachmentSize) }
+    val initialAttachments = remember(visible, existingLogWithCat) {
+        if (isSupabaseMode) emptyList() else existingLogWithCat?.effectiveAttachments().orEmpty()
+    }
+    var attachments by remember(visible, existingLog?.id) { mutableStateOf(initialAttachments) }
+    var removedPersistedPaths by remember(visible, existingLog?.id) { mutableStateOf<List<String>>(emptyList()) }
+    var newlyAddedPaths by remember(visible, existingLog?.id) { mutableStateOf<Set<String>>(emptySet()) }
 
     LaunchedEffect(visible, categories) {
         if (visible && selectedCategoryId.isBlank() && existingLog == null && categories.isNotEmpty()) {
@@ -99,16 +106,30 @@ fun NewLogCardOverlay(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (!isSupabaseMode && uri != null) {
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (!isSupabaseMode && uris.isNotEmpty()) {
             scope.launch {
-                val saved = withContext(Dispatchers.IO) {
-                    FileUtils.saveFileToInternal(context, uri)
+                val uid = userId ?: ""
+                val targetLogId = existingLog?.id ?: ""
+                val added = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri ->
+                        FileUtils.saveFileToInternal(context, uri)?.let { saved ->
+                            LogAttachment(
+                                id = UUID.randomUUID().toString(),
+                                logId = targetLogId,
+                                userId = uid,
+                                fileName = saved.fileName,
+                                filePath = saved.filePath,
+                                fileSize = saved.fileSize
+                            )
+                        }
+                    }
                 }
-                if (saved != null) {
-                    attachmentPath = saved.filePath
-                    attachmentName = saved.fileName
-                    attachmentSize = saved.fileSize
+                if (added.isNotEmpty()) {
+                    attachments = attachments + added
+                    newlyAddedPaths = newlyAddedPaths + added.map { it.filePath }
+                } else {
+                    viewModel.showToast("Could not attach selected file(s)", isError = true)
                 }
             }
         }
@@ -527,6 +548,7 @@ fun NewLogCardOverlay(
                                                     contentDescription = "Remove #${tag.name}",
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
                                                         .size(13.dp)
                                                         .clickable { selectedTagIds = selectedTagIds - tag.id }
                                                 )
@@ -536,25 +558,79 @@ fun NewLogCardOverlay(
                                 }
                             }
 
-                            // Quick tag pills
-                            if (allTags.isNotEmpty()) {
+                            // Live Autocomplete + Top 8 Popular Tag Suggestions
+                            val tagQuery = tagInput.trim().removePrefix("#").trim()
+                            val sortedUnselectedTags = remember(allTags, selectedTagIds, tagUsageCounts) {
+                                allTags
+                                    .filterNot { selectedTagIds.contains(it.id) }
+                                    .sortedWith(
+                                        compareByDescending<Tag> { tagUsageCounts[it.id] ?: 0 }
+                                            .thenByDescending { it.createdAt }
+                                    )
+                            }
+                            val maxCollapsedTags = 8
+                            val filteredSuggestions = remember(sortedUnselectedTags, tagQuery, showAllSuggestedTags) {
+                                if (tagQuery.isNotEmpty()) {
+                                    sortedUnselectedTags
+                                        .filter { it.name.contains(tagQuery, ignoreCase = true) }
+                                        .take(maxCollapsedTags)
+                                } else if (showAllSuggestedTags) {
+                                    sortedUnselectedTags
+                                } else {
+                                    sortedUnselectedTags.take(maxCollapsedTags)
+                                }
+                            }
+                            val exactTagExists = remember(allTags, tagQuery) {
+                                tagQuery.isNotEmpty() && allTags.any { it.name.equals(tagQuery, ignoreCase = true) }
+                            }
+
+                            if (filteredSuggestions.isNotEmpty() || (tagQuery.isNotEmpty() && !exactTagExists) || (tagQuery.isEmpty() && sortedUnselectedTags.size > maxCollapsedTags)) {
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    allTags.forEach { tag ->
-                                        val isSelected = selectedTagIds.contains(tag.id)
+                                    if (tagQuery.isNotEmpty() && !exactTagExists) {
+                                        Surface(
+                                            onClick = {
+                                                commitTagTokens(listOf(tagQuery))
+                                                tagInput = ""
+                                            },
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                                            modifier = Modifier.testTag("create_tag_suggestion_chip")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Add,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = "Create #$tagQuery",
+                                                    fontFamily = SpaceMonoFontFamily,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    filteredSuggestions.forEach { tag ->
                                         val tagColor = parseColor(tag.color)
                                         Surface(
                                             onClick = {
-                                                selectedTagIds = if (isSelected) selectedTagIds - tag.id else selectedTagIds + tag.id
+                                                selectedTagIds = selectedTagIds + tag.id
+                                                if (tagQuery.isNotEmpty()) tagInput = ""
                                             },
                                             shape = CircleShape,
-                                            color = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (isSelected) tagColor.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
-                                            )
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -570,76 +646,187 @@ fun NewLogCardOverlay(
                                                     text = tag.name,
                                                     fontFamily = SpaceMonoFontFamily,
                                                     fontSize = 11.sp,
-                                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
+                                        }
+                                    }
+
+                                    if (tagQuery.isEmpty() && sortedUnselectedTags.size > maxCollapsedTags) {
+                                        val remaining = sortedUnselectedTags.size - maxCollapsedTags
+                                        Surface(
+                                            onClick = { showAllSuggestedTags = !showAllSuggestedTags },
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.testTag("toggle_all_tags_chip")
+                                        ) {
+                                            Text(
+                                                text = if (showAllSuggestedTags) "Show less" else "+$remaining more",
+                                                fontFamily = SpaceMonoFontFamily,
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Attachment Row (Local SQLite mode only)
+                        // Attachments Section (Local SQLite mode only)
                         if (!isSupabaseMode) {
-                            Row(
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Surface(
-                                    onClick = { filePicker.launch("*/*") },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(40.dp)
-                                        .testTag("attach_file_button")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
+                                    Surface(
+                                        onClick = { filePicker.launch("*/*") },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("attach_file_button")
                                     ) {
-                                        val attachedIconTint = resolveAttachmentIconColor()
-                                        val attachedFileTextColor = resolveAttachmentTextColor()
-                                        Icon(
-                                            imageVector = Icons.Default.AttachFile,
-                                            contentDescription = null,
-                                            tint = if (attachmentPath != null) attachedIconTint else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = attachmentName ?: attachmentPath?.substringAfterLast("/") ?: "Attach File",
-                                            fontFamily = GeistFontFamily,
-                                            fontSize = 12.sp,
-                                            color = if (attachmentPath != null) attachedFileTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            val attachedIconTint = resolveAttachmentIconColor()
+                                            val attachedFileTextColor = resolveAttachmentTextColor()
+                                            Icon(
+                                                imageVector = Icons.Default.AttachFile,
+                                                contentDescription = null,
+                                                tint = if (attachments.isNotEmpty()) attachedIconTint else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = if (attachments.isEmpty()) "Attach Files" else "Add More Files (${attachments.size})",
+                                                fontFamily = GeistFontFamily,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (attachments.isNotEmpty()) attachedFileTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    if (attachments.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = {
+                                                val current = attachments
+                                                attachments = emptyList()
+                                                current.forEach { item ->
+                                                    if (newlyAddedPaths.contains(item.filePath)) {
+                                                        scope.launch(Dispatchers.IO) {
+                                                            FileUtils.deleteInternalFile(context.filesDir, item.filePath)
+                                                        }
+                                                    } else {
+                                                        removedPersistedPaths = removedPersistedPaths + item.filePath
+                                                    }
+                                                }
+                                                newlyAddedPaths = emptySet()
+                                            },
+                                            modifier = Modifier.testTag("clear_all_attachments_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteSweep,
+                                                contentDescription = "Remove all files",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
 
-                                if (attachmentPath != null) {
-                                    Surface(
-                                        onClick = {
-                                            attachmentPath = null
-                                            attachmentName = null
-                                            attachmentSize = null
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
-                                        modifier = Modifier.size(40.dp)
+                                if (attachments.isNotEmpty()) {
+                                    val attachedIconTint = resolveAttachmentIconColor()
+                                    val attachedFileTextColor = resolveAttachmentTextColor()
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (attachments.size > 2) {
+                                                    Modifier
+                                                        .heightIn(max = 152.dp)
+                                                        .verticalScroll(rememberScrollState())
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = "Remove File",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(16.dp)
+                                        attachments.forEach { att ->
+                                            val displayName = FileUtils.resolveLegacyDisplayName(
+                                                storedFileName = att.filePath.substringAfterLast("/"),
+                                                attachmentName = att.fileName
                                             )
+                                            val sizeLabel = FileUtils.formatFileSize(att.fileSize)
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 10.dp, end = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.InsertDriveFile,
+                                                            contentDescription = null,
+                                                            tint = attachedIconTint,
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                        Text(
+                                                            text = if (sizeLabel.isNotEmpty()) "$displayName · $sizeLabel" else displayName,
+                                                            fontFamily = SpaceMonoFontFamily,
+                                                            fontSize = 11.sp,
+                                                            color = attachedFileTextColor,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = {
+                                                            attachments = attachments.filterNot { it.id == att.id }
+                                                            if (newlyAddedPaths.contains(att.filePath)) {
+                                                                newlyAddedPaths = newlyAddedPaths - att.filePath
+                                                                scope.launch(Dispatchers.IO) {
+                                                                    FileUtils.deleteInternalFile(context.filesDir, att.filePath)
+                                                                }
+                                                            } else {
+                                                                removedPersistedPaths = removedPersistedPaths + att.filePath
+                                                            }
+                                                        }
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Close,
+                                                            contentDescription = "Remove $displayName",
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -679,26 +866,17 @@ fun NewLogCardOverlay(
                                 onClick = {
                                     val uid = userId ?: ""
                                     val now = System.currentTimeMillis()
-                                    val effectiveAttachmentPath = if (isSupabaseMode) existingLog?.attachmentPath else attachmentPath
-                                    val effectiveAttachmentName = if (isSupabaseMode) {
-                                        existingLog?.attachmentName
-                                    } else {
-                                        attachmentName ?: attachmentPath?.substringAfterLast("/") ?: existingLog?.attachmentName
-                                    }
-                                    val effectiveAttachmentSize = if (isSupabaseMode) {
-                                        existingLog?.attachmentSize
-                                    } else {
-                                        attachmentSize ?: existingLog?.attachmentSize
-                                    }
+                                    val logId = existingLog?.id ?: UUID.randomUUID().toString()
+                                    val firstAtt = if (isSupabaseMode) null else attachments.firstOrNull()
                                     val log = LogEntry(
-                                        id = existingLog?.id ?: UUID.randomUUID().toString(),
+                                        id = logId,
                                         userId = uid,
                                         message = message.trim(),
                                         categoryId = selectedCategoryId.takeIf { it.isNotBlank() },
                                         pinned = pinned,
-                                        attachmentName = effectiveAttachmentName,
-                                        attachmentPath = effectiveAttachmentPath,
-                                        attachmentSize = effectiveAttachmentSize,
+                                        attachmentName = if (isSupabaseMode) existingLog?.attachmentName else firstAtt?.fileName,
+                                        attachmentPath = if (isSupabaseMode) existingLog?.attachmentPath else firstAtt?.filePath,
+                                        attachmentSize = if (isSupabaseMode) existingLog?.attachmentSize else firstAtt?.fileSize,
                                         createdAt = existingLog?.createdAt ?: now,
                                         updatedAt = now
                                     )
@@ -706,11 +884,19 @@ fun NewLogCardOverlay(
                                         .split(',', '\n')
                                         .map { it.trim().removePrefix("#").trim() }
                                         .filter { it.isNotEmpty() }
+                                    val finalAttachments = if (isSupabaseMode) {
+                                        null
+                                    } else {
+                                        attachments.map { it.copy(logId = logId, userId = uid) }
+                                    }
                                     viewModel.saveLogWithTags(
                                         log = log,
                                         selectedTagIds = selectedTagIds.toList(),
                                         pendingTagNames = pendingNames,
-                                        isNew = (existingLog == null)
+                                        isNew = (existingLog == null),
+                                        attachments = finalAttachments,
+                                        removedFilePaths = removedPersistedPaths,
+                                        filesDir = context.filesDir
                                     )
                                     onDismiss()
                                 },
