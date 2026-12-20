@@ -6,6 +6,7 @@ import com.example.myapplication.data.DayCount
 import com.example.myapplication.data.LogWithCategory
 import com.example.myapplication.data.TagCount
 import com.example.myapplication.data.model.Category
+import com.example.myapplication.data.model.CloudProvider
 import com.example.myapplication.data.model.ExternalLogEntry
 import com.example.myapplication.data.model.LogEntry
 import com.example.myapplication.data.model.Tag
@@ -231,25 +232,30 @@ class SupabaseLogService(
     private val _connectionStatus = MutableStateFlow<SupabaseConnectionStatus>(SupabaseConnectionStatus.Idle)
     val connectionStatus: StateFlow<SupabaseConnectionStatus> = _connectionStatus.asStateFlow()
 
+    private val _activeProvider = MutableStateFlow(CloudProvider.DEFAULT)
+    val activeProvider: StateFlow<CloudProvider> = _activeProvider.asStateFlow()
+
     @Volatile
     private var sessionToken: String? = null
 
     @Volatile
-    private var tokenProvider: (suspend () -> String?)? = null
+    private var tokenProvider: (suspend (CloudProvider) -> String?)? = null
 
     @Volatile
-    private var tokenUpdatedListener: (suspend (String) -> Unit)? = null
+    private var tokenUpdatedListener: (suspend (CloudProvider, String) -> Unit)? = null
 
     @Volatile
-    private var sessionExpiredListener: (suspend () -> Unit)? = null
+    private var sessionExpiredListener: (suspend (CloudProvider) -> Unit)? = null
 
     @Volatile
     private var networkAvailabilityProvider: (() -> Boolean)? = null
 
     private val coroutineToken = ThreadLocal<String?>()
+    private val coroutineProvider = ThreadLocal<CloudProvider?>()
     private val inIsolatedScope = ThreadLocal<Boolean>()
 
     private data class CachedWorkspace(
+        val provider: CloudProvider,
         val token: String,
         val userId: String,
         val snapshot: LbWorkspaceResponse,
@@ -260,14 +266,26 @@ class SupabaseLogService(
     private var cachedWorkspace: CachedWorkspace? = null
 
     fun setTokenProvider(provider: suspend () -> String?) {
+        tokenProvider = { _ -> provider() }
+    }
+
+    fun setScopedTokenProvider(provider: suspend (CloudProvider) -> String?) {
         tokenProvider = provider
     }
 
     fun setTokenUpdatedListener(listener: suspend (String) -> Unit) {
+        tokenUpdatedListener = { _, token -> listener(token) }
+    }
+
+    fun setScopedTokenUpdatedListener(listener: suspend (CloudProvider, String) -> Unit) {
         tokenUpdatedListener = listener
     }
 
     fun setSessionExpiredListener(listener: suspend () -> Unit) {
+        sessionExpiredListener = { _ -> listener() }
+    }
+
+    fun setScopedSessionExpiredListener(listener: suspend (CloudProvider) -> Unit) {
         sessionExpiredListener = listener
     }
 
@@ -275,13 +293,40 @@ class SupabaseLogService(
         networkAvailabilityProvider = provider
     }
 
+    fun effectiveProvider(): CloudProvider {
+        if (inIsolatedScope.get() == true) {
+            coroutineProvider.get()?.let { return it }
+        }
+        return coroutineProvider.get() ?: _activeProvider.value
+    }
+
+    fun setActiveProvider(provider: CloudProvider) {
+        val changed = _activeProvider.value != provider
+        _activeProvider.value = provider
+        if (changed) {
+            sessionToken = null
+            cachedWorkspace = null
+            _workspaceError.value = null
+            _connectionStatus.value = SupabaseConnectionStatus.Idle
+            refreshSignal.tryEmit(Unit)
+        }
+    }
+
+    fun clearActiveInMemorySession() {
+        sessionToken = null
+        cachedWorkspace = null
+        _workspaceError.value = null
+        _connectionStatus.value = SupabaseConnectionStatus.Idle
+    }
+
     fun clearWorkspaceError() {
         _workspaceError.value = null
     }
 
-    fun reportOffline(message: String = "No internet connection. Cannot reach Supabase server.") {
-        _workspaceError.value = message
-        _connectionStatus.value = SupabaseConnectionStatus.Disconnected(message)
+    fun reportOffline(message: String? = null) {
+        val resolved = message ?: "No internet connection. Cannot reach ${effectiveProvider().shortLabel} server."
+        _workspaceError.value = resolved
+        _connectionStatus.value = SupabaseConnectionStatus.Disconnected(resolved)
     }
 
     fun triggerRefresh() {
@@ -292,7 +337,7 @@ class SupabaseLogService(
     suspend fun refreshWorkspaceNow(userId: String, forceEmit: Boolean = true): String? {
         val previousSnapshot = cachedWorkspace?.snapshot
         val fetched = fetchWorkspaceSnapshotInternal(userId, forceRefresh = true, throwOnError = false)
-            ?: return _workspaceError.value ?: "Cannot reach Supabase server."
+            ?: return _workspaceError.value ?: "Cannot reach ${effectiveProvider().shortLabel} server."
         if (forceEmit || previousSnapshot != fetched) {
             refreshSignal.tryEmit(Unit)
         }
@@ -308,15 +353,20 @@ class SupabaseLogService(
     }
 
     /**
-     * Runs [block] bound strictly to [token] without reading from or mutating
-     * the Android app's singleton session token or DataStore tokenProvider.
+     * Runs [block] bound strictly to [provider] and [token] without reading from or mutating
+     * the Android app's singleton active provider, session token, or DataStore tokenProvider.
      * Fails closed immediately with an UNAUTHORIZED exception if [token] is null or blank.
      */
-    suspend fun <T> withIsolatedSessionToken(token: String?, block: suspend () -> T): T {
+    suspend fun <T> withIsolatedSession(
+        provider: CloudProvider,
+        token: String?,
+        block: suspend () -> T
+    ): T {
         val clean = token?.trim()?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("UNAUTHORIZED: Missing or invalid session token.")
         return withContext(
             coroutineToken.asContextElement(value = clean) +
+                coroutineProvider.asContextElement(value = provider) +
                 inIsolatedScope.asContextElement(value = true)
         ) {
             block()
@@ -324,13 +374,23 @@ class SupabaseLogService(
     }
 
     /**
+     * Runs [block] bound strictly to [token] without reading from or mutating
+     * the Android app's singleton session token or DataStore tokenProvider.
+     * Fails closed immediately with an UNAUTHORIZED exception if [token] is null or blank.
+     */
+    suspend fun <T> withIsolatedSessionToken(token: String?, block: suspend () -> T): T {
+        return withIsolatedSession(_activeProvider.value, token, block)
+    }
+
+    /**
      * Runs [block] inside an isolated empty session scope so Local SQLite web routes
      * succeed normally while remaining unable to read the Android app's singleton
-     * Supabase session token or DataStore tokenProvider.
+     * cloud session token or DataStore tokenProvider.
      */
     suspend fun <T> withLocalIsolationScope(block: suspend () -> T): T {
         return withContext(
             coroutineToken.asContextElement(value = null) +
+                coroutineProvider.asContextElement(value = null) +
                 inIsolatedScope.asContextElement(value = true)
         ) {
             block()
@@ -347,12 +407,13 @@ class SupabaseLogService(
         }
         coroutineToken.get()?.takeIf { it.isNotBlank() }?.let { return it }
         sessionToken?.takeIf { it.isNotBlank() }?.let { return it }
+        val provider = effectiveProvider()
         val loaded = try {
-            tokenProvider?.invoke()?.takeIf { it.isNotBlank() }
+            tokenProvider?.invoke(provider)?.takeIf { it.isNotBlank() }
         } catch (_: Exception) {
             null
         }
-        if (loaded != null) {
+        if (loaded != null && effectiveProvider() == provider) {
             sessionToken = loaded
         }
         return loaded
@@ -385,13 +446,13 @@ class SupabaseLogService(
             raw.contains("UNAUTHORIZED: Account not found", ignoreCase = true)
     }
 
-    private suspend fun handleSessionUnauthorizedIfNeeded(e: Exception) {
+    private suspend fun handleSessionUnauthorizedIfNeeded(e: Exception, provider: CloudProvider = effectiveProvider()) {
         val raw = e.localizedMessage ?: e.message ?: ""
         if (isSessionUnauthorizedError(raw) && inIsolatedScope.get() != true && coroutineToken.get().isNullOrBlank()) {
             sessionToken = null
             cachedWorkspace = null
             try {
-                sessionExpiredListener?.invoke()
+                sessionExpiredListener?.invoke(provider)
             } catch (_: Exception) {
                 // ignore
             }
@@ -458,21 +519,22 @@ class SupabaseLogService(
             isSessionUnauthorizedError(raw) ->
                 "Session expired or invalid. Please sign in again."
             raw.contains("PGRST202") || raw.contains("Could not find the function", ignoreCase = true) ->
-                "Required CMS RPC function '$contextHint' was not found on Supabase."
+                "Required CMS RPC function '$contextHint' was not found on ${effectiveProvider().shortLabel}."
             raw.contains("42501") || raw.contains("permission denied", ignoreCase = true) ->
                 "Permission denied (42501) on '$contextHint'. Direct table access is disabled; ensure the CMS RPC functions are deployed and granted to anon."
             isNetworkError ->
-                "Cannot reach Supabase server. Check your internet connection."
-            else -> firstSection.ifBlank { "Supabase error (${e.javaClass.simpleName})" }
+                "Cannot reach ${effectiveProvider().shortLabel} server. Check your internet connection."
+            else -> firstSection.ifBlank { "${effectiveProvider().shortLabel} error (${e.javaClass.simpleName})" }
         }
     }
 
     suspend fun testConnection(hasInternet: Boolean? = null): SupabaseConnectionStatus {
+        val provider = effectiveProvider()
         val isolated = inIsolatedScope.get() == true
         if (!isolated) _connectionStatus.value = SupabaseConnectionStatus.Checking
-        val client = SupabaseManager.getClient()
+        val client = SupabaseManager.getClient(provider)
         if (client == null) {
-            val msg = "Cloud sync is not configured in this build."
+            val msg = "${provider.label} is not configured."
             val status = SupabaseConnectionStatus.NotConfigured(msg)
             if (!isolated) {
                 _connectionStatus.value = status
@@ -483,7 +545,7 @@ class SupabaseLogService(
 
         val internetOk = hasInternet ?: (networkAvailabilityProvider?.invoke() ?: true)
         if (!internetOk) {
-            val msg = "No internet connection. Cannot reach Supabase server."
+            val msg = "No internet connection. Cannot reach ${provider.shortLabel} server."
             val status = SupabaseConnectionStatus.Disconnected(msg)
             if (!isolated) {
                 _connectionStatus.value = status
@@ -494,7 +556,7 @@ class SupabaseLogService(
 
         val token = getActiveToken()
         if (token.isNullOrBlank()) {
-            val msg = "No active Supabase session. Sign out and sign in with Supabase to connect."
+            val msg = "No active ${provider.shortLabel} session. Sign in with ${provider.shortLabel} to connect."
             val status = SupabaseConnectionStatus.SessionRequired(msg)
             if (!isolated) {
                 _connectionStatus.value = status
@@ -585,21 +647,22 @@ class SupabaseLogService(
     suspend fun login(
         username: String,
         passwordPlain: String,
-        persistToClientSession: Boolean = true
+        persistToClientSession: Boolean = true,
+        provider: CloudProvider = effectiveProvider()
     ): SupabaseLoginResult {
-        if (!configProvider.isConfigured()) {
-            return SupabaseLoginResult.Failure("Cloud sync is not configured in this build.")
+        if (!configProvider.isConfigured(provider)) {
+            return SupabaseLoginResult.Failure("${provider.label} is not configured.")
         }
         if (networkAvailabilityProvider?.invoke() == false) {
-            return SupabaseLoginResult.Failure("No internet connection. Cannot reach Supabase server.")
+            return SupabaseLoginResult.Failure("No internet connection. Cannot reach ${provider.shortLabel} server.")
         }
         val cleanUsername = username.trim()
         if (cleanUsername.isBlank() || passwordPlain.isBlank()) {
             return SupabaseLoginResult.Failure("Username or email and password are required.")
         }
         return try {
-            val baseUrl = configProvider.supabaseUrl().trimEnd('/')
-            val anonKey = configProvider.anonKey()
+            val baseUrl = configProvider.supabaseUrl(provider).trimEnd('/')
+            val anonKey = configProvider.anonKey(provider)
             val payload = buildJsonObject {
                 put("p_username", cleanUsername)
                 put("p_password", passwordPlain)
@@ -613,7 +676,7 @@ class SupabaseLogService(
 
             if (httpResponse.statusCode in 200..299) {
                 val response = authJson.decodeFromString<LbLoginResponse>(httpResponse.body)
-                if (persistToClientSession && inIsolatedScope.get() != true) {
+                if (persistToClientSession && inIsolatedScope.get() != true && provider == _activeProvider.value) {
                     setSessionToken(response.token)
                 }
                 SupabaseLoginResult.Success(
@@ -662,13 +725,14 @@ class SupabaseLogService(
         email: String,
         username: String,
         passwordPlain: String,
-        turnstileToken: String
+        turnstileToken: String,
+        provider: CloudProvider = effectiveProvider()
     ): SupabaseSignupResult {
-        if (!configProvider.isConfigured()) {
-            return SupabaseSignupResult.Failure("Cloud sync is not configured in this build.")
+        if (!configProvider.isConfigured(provider)) {
+            return SupabaseSignupResult.Failure("${provider.label} is not configured.")
         }
         if (networkAvailabilityProvider?.invoke() == false) {
-            return SupabaseSignupResult.Failure("No internet connection. Cannot reach Supabase server.")
+            return SupabaseSignupResult.Failure("No internet connection. Cannot reach ${provider.shortLabel} server.")
         }
         val cleanEmail = email.trim()
         val cleanUsername = username.trim()
@@ -687,8 +751,8 @@ class SupabaseLogService(
         }
 
         return try {
-            val baseUrl = configProvider.supabaseUrl().trimEnd('/')
-            val anonKey = configProvider.anonKey()
+            val baseUrl = configProvider.supabaseUrl(provider).trimEnd('/')
+            val anonKey = configProvider.anonKey(provider)
             val payload = buildJsonObject {
                 put("action", "signup")
                 put("username", cleanUsername)
@@ -756,12 +820,16 @@ class SupabaseLogService(
         }
     }
 
-    suspend fun verifyEmailOtp(email: String, code: String): SupabaseVerifyEmailResult {
-        if (!configProvider.isConfigured()) {
-            return SupabaseVerifyEmailResult.Failure("Cloud sync is not configured in this build.")
+    suspend fun verifyEmailOtp(
+        email: String,
+        code: String,
+        provider: CloudProvider = effectiveProvider()
+    ): SupabaseVerifyEmailResult {
+        if (!configProvider.isConfigured(provider)) {
+            return SupabaseVerifyEmailResult.Failure("${provider.label} is not configured.")
         }
         if (networkAvailabilityProvider?.invoke() == false) {
-            return SupabaseVerifyEmailResult.Failure("No internet connection. Cannot reach Supabase server.")
+            return SupabaseVerifyEmailResult.Failure("No internet connection. Cannot reach ${provider.shortLabel} server.")
         }
         val cleanEmail = email.trim()
         val cleanCode = code.trim()
@@ -773,8 +841,8 @@ class SupabaseLogService(
         }
 
         return try {
-            val baseUrl = configProvider.supabaseUrl().trimEnd('/')
-            val anonKey = configProvider.anonKey()
+            val baseUrl = configProvider.supabaseUrl(provider).trimEnd('/')
+            val anonKey = configProvider.anonKey(provider)
             val payload = buildJsonObject {
                 put("p_email", cleanEmail)
                 put("p_code", cleanCode)
@@ -830,12 +898,16 @@ class SupabaseLogService(
         }
     }
 
-    suspend fun resendVerificationOtp(email: String, turnstileToken: String): SupabaseResendOtpResult {
-        if (!configProvider.isConfigured()) {
-            return SupabaseResendOtpResult.Failure("Cloud sync is not configured in this build.")
+    suspend fun resendVerificationOtp(
+        email: String,
+        turnstileToken: String,
+        provider: CloudProvider = effectiveProvider()
+    ): SupabaseResendOtpResult {
+        if (!configProvider.isConfigured(provider)) {
+            return SupabaseResendOtpResult.Failure("${provider.label} is not configured.")
         }
         if (networkAvailabilityProvider?.invoke() == false) {
-            return SupabaseResendOtpResult.Failure("No internet connection. Cannot reach Supabase server.")
+            return SupabaseResendOtpResult.Failure("No internet connection. Cannot reach ${provider.shortLabel} server.")
         }
         val cleanEmail = email.trim()
         val cleanToken = turnstileToken.trim()
@@ -847,8 +919,8 @@ class SupabaseLogService(
         }
 
         return try {
-            val baseUrl = configProvider.supabaseUrl().trimEnd('/')
-            val anonKey = configProvider.anonKey()
+            val baseUrl = configProvider.supabaseUrl(provider).trimEnd('/')
+            val anonKey = configProvider.anonKey(provider)
             val payload = buildJsonObject {
                 put("action", "resend_otp")
                 put("email", cleanEmail)
@@ -888,7 +960,8 @@ class SupabaseLogService(
     }
 
     suspend fun fetchMe(): User? {
-        val client = SupabaseManager.getClient() ?: return null
+        val provider = effectiveProvider()
+        val client = SupabaseManager.getClient(provider) ?: return null
         val token = getActiveToken() ?: return null
         return try {
             val dto = client.postgrest.rpc(
@@ -904,22 +977,22 @@ class SupabaseLogService(
             )
         } catch (e: Exception) {
             Log.e(tag, "lb_me failed", e)
-            handleSessionUnauthorizedIfNeeded(e)
+            handleSessionUnauthorizedIfNeeded(e, provider)
             null
         }
     }
 
-    suspend fun logout() {
+    suspend fun logout(provider: CloudProvider = effectiveProvider()) {
         val token = getActiveToken()
         val isolated = inIsolatedScope.get() == true
         if (!isolated) {
             sessionToken = null
             cachedWorkspace = null
         }
-        if (configProvider.isConfigured() && !token.isNullOrBlank()) {
+        if (configProvider.isConfigured(provider) && !token.isNullOrBlank()) {
             try {
-                val baseUrl = configProvider.supabaseUrl().trimEnd('/')
-                val anonKey = configProvider.anonKey()
+                val baseUrl = configProvider.supabaseUrl(provider).trimEnd('/')
+                val anonKey = configProvider.anonKey(provider)
                 val payload = buildJsonObject {
                     put("p_token", token)
                 }.toString()
@@ -939,8 +1012,9 @@ class SupabaseLogService(
     }
 
     suspend fun changePassword(currentPassword: String, newPassword: String): SupabasePasswordChangeResult {
-        val client = SupabaseManager.getClient()
-            ?: return SupabasePasswordChangeResult(false, errorMessage = "Supabase is not configured.")
+        val provider = effectiveProvider()
+        val client = SupabaseManager.getClient(provider)
+            ?: return SupabasePasswordChangeResult(false, errorMessage = "${provider.label} is not configured.")
         val token = getActiveToken()
             ?: return SupabasePasswordChangeResult(false, errorMessage = "Session expired. Please sign in again.")
         if (newPassword.length < 6 || newPassword.length > 128) {
@@ -959,7 +1033,7 @@ class SupabaseLogService(
             if (res.ok && !res.token.isNullOrBlank()) {
                 if (inIsolatedScope.get() != true && coroutineToken.get().isNullOrBlank()) {
                     setSessionToken(res.token)
-                    tokenUpdatedListener?.invoke(res.token)
+                    tokenUpdatedListener?.invoke(provider, res.token)
                     refreshSignal.tryEmit(Unit)
                 }
                 SupabasePasswordChangeResult(success = true, newToken = res.token)
@@ -968,17 +1042,20 @@ class SupabaseLogService(
             }
         } catch (e: Exception) {
             Log.e(tag, "lb_change_password failed", e)
-            handleSessionUnauthorizedIfNeeded(e)
+            handleSessionUnauthorizedIfNeeded(e, provider)
             SupabasePasswordChangeResult(false, errorMessage = formatSupabaseError(e, "lb_change_password"))
         }
     }
 
-    suspend fun deleteAccount(currentPassword: String): SupabaseDeleteAccountResult {
-        if (!configProvider.isConfigured()) {
-            return SupabaseDeleteAccountResult(false, errorMessage = "Cloud sync is not configured in this build.")
+    suspend fun deleteAccount(
+        currentPassword: String,
+        provider: CloudProvider = effectiveProvider()
+    ): SupabaseDeleteAccountResult {
+        if (!configProvider.isConfigured(provider)) {
+            return SupabaseDeleteAccountResult(false, errorMessage = "${provider.label} is not configured.")
         }
         if (networkAvailabilityProvider?.invoke() == false) {
-            return SupabaseDeleteAccountResult(false, errorMessage = "No internet connection. Cannot reach Supabase server.")
+            return SupabaseDeleteAccountResult(false, errorMessage = "No internet connection. Cannot reach ${provider.shortLabel} server.")
         }
         val token = getActiveToken()
             ?: return SupabaseDeleteAccountResult(false, errorMessage = "Session expired. Please sign in again.")
@@ -986,8 +1063,8 @@ class SupabaseLogService(
             return SupabaseDeleteAccountResult(false, errorMessage = "Enter your current password to confirm deletion.")
         }
         return try {
-            val baseUrl = configProvider.supabaseUrl().trimEnd('/')
-            val anonKey = configProvider.anonKey()
+            val baseUrl = configProvider.supabaseUrl(provider).trimEnd('/')
+            val anonKey = configProvider.anonKey(provider)
             val payload = buildJsonObject {
                 put("p_token", token)
                 put("p_current_password", currentPassword)
@@ -1029,7 +1106,7 @@ class SupabaseLogService(
                         if (inIsolatedScope.get() != true && coroutineToken.get().isNullOrBlank()) {
                             sessionToken = null
                             cachedWorkspace = null
-                            sessionExpiredListener?.invoke()
+                            sessionExpiredListener?.invoke(provider)
                         }
                         SupabaseDeleteAccountResult(false, errorMessage = "Session expired. Please sign in again.")
                     } else {
@@ -1082,9 +1159,10 @@ class SupabaseLogService(
         forceRefresh: Boolean = false,
         throwOnError: Boolean = false
     ): LbWorkspaceResponse? {
-        val client = SupabaseManager.getClient()
+        val provider = effectiveProvider()
+        val client = SupabaseManager.getClient(provider)
         if (client == null) {
-            val msg = "Cloud sync is not configured in this build."
+            val msg = "${provider.label} is not configured."
             _workspaceError.value = msg
             _connectionStatus.value = SupabaseConnectionStatus.NotConfigured(msg)
             if (throwOnError) throw IllegalStateException(msg)
@@ -1092,7 +1170,7 @@ class SupabaseLogService(
         }
 
         if (networkAvailabilityProvider?.invoke() == false) {
-            val msg = "No internet connection. Cannot reach Supabase server."
+            val msg = "No internet connection. Cannot reach ${provider.shortLabel} server."
             cachedWorkspace = null
             _workspaceError.value = msg
             _connectionStatus.value = SupabaseConnectionStatus.Disconnected(msg)
@@ -1103,7 +1181,7 @@ class SupabaseLogService(
         val token = getActiveToken()
         val isolated = inIsolatedScope.get() == true
         if (token.isNullOrBlank()) {
-            val msg = "No active Supabase session. Sign out and sign in with Supabase to load cloud logs."
+            val msg = "No active ${provider.shortLabel} session. Sign in with ${provider.shortLabel} to load cloud logs."
             if (!isolated) {
                 _workspaceError.value = msg
                 _connectionStatus.value = SupabaseConnectionStatus.SessionRequired(msg)
@@ -1115,7 +1193,7 @@ class SupabaseLogService(
         val now = System.currentTimeMillis()
         if (!forceRefresh && !isolated) {
             cachedWorkspace?.let { cached ->
-                if (cached.token == token && (now - cached.fetchedAtMs) < 5000L) {
+                if (cached.provider == provider && cached.token == token && (now - cached.fetchedAtMs) < 5000L) {
                     _workspaceError.value = null
                     return cached.snapshot
                 }
@@ -1124,7 +1202,7 @@ class SupabaseLogService(
 
         return workspaceMutex.withLock {
             if (networkAvailabilityProvider?.invoke() == false) {
-                val msg = "No internet connection. Cannot reach Supabase server."
+                val msg = "No internet connection. Cannot reach ${provider.shortLabel} server."
                 if (!isolated) {
                     cachedWorkspace = null
                     _workspaceError.value = msg
@@ -1137,7 +1215,7 @@ class SupabaseLogService(
             val recheckNow = System.currentTimeMillis()
             if (!forceRefresh && !isolated) {
                 cachedWorkspace?.let { cached ->
-                    if (cached.token == token && (recheckNow - cached.fetchedAtMs) < 5000L) {
+                    if (cached.provider == provider && cached.token == token && (recheckNow - cached.fetchedAtMs) < 5000L) {
                         _workspaceError.value = null
                         return@withLock cached.snapshot
                     }
@@ -1160,6 +1238,7 @@ class SupabaseLogService(
                 val combined = firstPage.copy(logs = allLogs.distinctBy { it.id })
                 if (!isolated) {
                     cachedWorkspace = CachedWorkspace(
+                        provider = provider,
                         token = token,
                         userId = userId,
                         snapshot = combined,
@@ -1230,7 +1309,7 @@ class SupabaseLogService(
     }
 
     suspend fun insertCategory(category: Category): String {
-        val client = SupabaseManager.getClient() ?: return category.id
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return category.id
         val token = requireToken()
         val dto = client.postgrest.rpc(
             function = "lb_create_category",
@@ -1245,7 +1324,7 @@ class SupabaseLogService(
     }
 
     suspend fun updateCategory(category: Category) {
-        val client = SupabaseManager.getClient() ?: return
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return
         val token = requireToken()
         client.postgrest.rpc(
             function = "lb_update_category",
@@ -1260,7 +1339,7 @@ class SupabaseLogService(
     }
 
     suspend fun deleteCategory(category: Category) {
-        val client = SupabaseManager.getClient() ?: return
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return
         val token = requireToken()
         client.postgrest.rpc(
             function = "lb_delete_category",
@@ -1308,7 +1387,7 @@ class SupabaseLogService(
     }
 
     suspend fun insertTag(tagEntity: Tag): String {
-        val client = SupabaseManager.getClient() ?: return tagEntity.id
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return tagEntity.id
         val token = requireToken()
         val dto = client.postgrest.rpc(
             function = "lb_create_or_get_tag",
@@ -1324,7 +1403,7 @@ class SupabaseLogService(
     }
 
     suspend fun updateTag(tagEntity: Tag) {
-        val client = SupabaseManager.getClient() ?: return
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return
         val token = requireToken()
         client.postgrest.rpc(
             function = "lb_update_tag",
@@ -1339,7 +1418,7 @@ class SupabaseLogService(
     }
 
     suspend fun deleteTag(tagEntity: Tag) {
-        val client = SupabaseManager.getClient() ?: return
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return
         val token = requireToken()
         client.postgrest.rpc(
             function = "lb_delete_tag",
@@ -1447,7 +1526,7 @@ class SupabaseLogService(
     }
 
     suspend fun insertLog(log: LogEntry, tagIds: List<String> = emptyList()): String {
-        val client = SupabaseManager.getClient() ?: return log.id
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return log.id
         val token = requireToken()
         val tagNames = resolveTagNames(log.userId, tagIds)
         val created = client.postgrest.rpc(
@@ -1469,7 +1548,7 @@ class SupabaseLogService(
     }
 
     suspend fun updateLog(log: LogEntry, tagIds: List<String>? = null, refreshAfter: Boolean = true) {
-        val client = SupabaseManager.getClient() ?: return
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return
         val token = requireToken()
         val catId = log.categoryId?.takeIf { it.isNotBlank() }
         val tagNames = tagIds?.let { resolveTagNames(log.userId, it) }
@@ -1504,7 +1583,7 @@ class SupabaseLogService(
         @Suppress("UNUSED_PARAMETER") userId: String,
         refreshAfter: Boolean = true
     ) {
-        val client = SupabaseManager.getClient() ?: return
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return
         val token = requireToken()
         client.postgrest.rpc(
             function = "lb_delete_log",
@@ -1529,7 +1608,7 @@ class SupabaseLogService(
     }
 
     suspend fun togglePin(id: String, @Suppress("UNUSED_PARAMETER") userId: String) {
-        val client = SupabaseManager.getClient() ?: return
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return
         val token = requireToken()
         client.postgrest.rpc(
             function = "lb_toggle_pin",
@@ -1552,8 +1631,8 @@ class SupabaseLogService(
     }
 
     suspend fun importLogsToCmsDetailed(records: List<ExternalLogEntry>): SupabaseImportDetailedResult {
-        val client = SupabaseManager.getClient()
-            ?: throw IllegalStateException("Supabase is not configured.")
+        val client = SupabaseManager.getClient(effectiveProvider())
+            ?: throw IllegalStateException("${effectiveProvider().label} is not configured.")
         val token = requireToken()
         if (records.isEmpty()) {
             return SupabaseImportDetailedResult(
@@ -1714,7 +1793,7 @@ class SupabaseLogService(
     }
 
     suspend fun exportLogsFromCms(): List<LogWithCategory> {
-        val client = SupabaseManager.getClient() ?: return emptyList()
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return emptyList()
         val token = requireToken()
         val items = client.postgrest.rpc(
             function = "lb_export_logs",
@@ -1726,7 +1805,7 @@ class SupabaseLogService(
     // --- API Tokens RPCs ---
 
     suspend fun listApiTokens(): List<LbApiTokenDto> {
-        val client = SupabaseManager.getClient() ?: return emptyList()
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return emptyList()
         val token = getActiveToken() ?: return emptyList()
         return try {
             client.postgrest.rpc(
@@ -1741,7 +1820,7 @@ class SupabaseLogService(
     }
 
     suspend fun createApiToken(name: String): LbApiTokenDto? {
-        val client = SupabaseManager.getClient() ?: return null
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return null
         val token = requireToken()
         return client.postgrest.rpc(
             function = "lb_create_api_token",
@@ -1753,7 +1832,7 @@ class SupabaseLogService(
     }
 
     suspend fun deleteApiToken(id: String): Boolean {
-        val client = SupabaseManager.getClient() ?: return false
+        val client = SupabaseManager.getClient(effectiveProvider()) ?: return false
         val token = requireToken()
         return client.postgrest.rpc(
             function = "lb_delete_api_token",

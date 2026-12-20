@@ -22,6 +22,7 @@ import com.example.myapplication.data.model.Category
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.model.ExternalLogEntry
 import com.example.myapplication.data.model.LogAttachment
+import com.example.myapplication.data.model.CloudProvider
 import com.example.myapplication.data.model.LogEntry
 import com.example.myapplication.data.model.Tag
 import com.example.myapplication.data.model.User
@@ -110,7 +111,8 @@ data class WebSession(
     val supabaseToken: String = "",
     val localUserId: String? = null,
     val supabaseUserId: String? = null,
-    val isApiToken: Boolean = false
+    val isApiToken: Boolean = false,
+    val cloudProvider: String = CloudProvider.SUPABASE.name
 )
 
 @Serializable
@@ -121,7 +123,10 @@ data class DatabaseModeResponse(
     val current_mode: String,
     val is_supabase_configured: Boolean,
     val supabase_status: String = "unknown",
-    val supabase_message: String? = null
+    val supabase_message: String? = null,
+    val cloud_provider: String = CloudProvider.SUPABASE.id,
+    val cloud_provider_label: String = CloudProvider.SUPABASE.label,
+    val public_signup_enabled: Boolean = true
 )
 
 @Serializable
@@ -316,7 +321,14 @@ data class ErrorResponse(val error: String)
 data class SuccessResponse(val success: Boolean)
 
 @Serializable
-data class ConfigResponse(val postgres_connected: Boolean)
+data class ConfigResponse(
+    val postgres_connected: Boolean,
+    val cloud_provider: String = CloudProvider.SUPABASE.id,
+    val cloud_provider_label: String = CloudProvider.SUPABASE.label,
+    val public_signup_enabled: Boolean = true,
+    val supabase_configured: Boolean = false,
+    val arianet_configured: Boolean = false
+)
 
 @Serializable
 data class WebSignupResponse(
@@ -845,10 +857,38 @@ class LogServerService : Service() {
 
                         route("/api") {
                             get("/health") {
-                                call.respond(ConfigResponse(postgres_connected = SupabaseManager.isConfigured()))
+                                val activeProvider = try {
+                                    repository.userManager.cloudProvider.first()
+                                } catch (_: Exception) {
+                                    SupabaseManager.getActiveProvider()
+                                }
+                                call.respond(
+                                    ConfigResponse(
+                                        postgres_connected = SupabaseManager.isConfigured(activeProvider),
+                                        cloud_provider = activeProvider.id,
+                                        cloud_provider_label = activeProvider.label,
+                                        public_signup_enabled = activeProvider.publicSignupEnabled,
+                                        supabase_configured = SupabaseManager.isConfigured(CloudProvider.SUPABASE),
+                                        arianet_configured = SupabaseManager.isConfigured(CloudProvider.ARIANET)
+                                    )
+                                )
                             }
                             get("/config") {
-                                call.respond(ConfigResponse(postgres_connected = SupabaseManager.isConfigured()))
+                                val activeProvider = try {
+                                    repository.userManager.cloudProvider.first()
+                                } catch (_: Exception) {
+                                    SupabaseManager.getActiveProvider()
+                                }
+                                call.respond(
+                                    ConfigResponse(
+                                        postgres_connected = SupabaseManager.isConfigured(activeProvider),
+                                        cloud_provider = activeProvider.id,
+                                        cloud_provider_label = activeProvider.label,
+                                        public_signup_enabled = activeProvider.publicSignupEnabled,
+                                        supabase_configured = SupabaseManager.isConfigured(CloudProvider.SUPABASE),
+                                        arianet_configured = SupabaseManager.isConfigured(CloudProvider.ARIANET)
+                                    )
+                                )
                             }
 
                             post("/login") {
@@ -865,13 +905,14 @@ class LogServerService : Service() {
                                     val username = params["username"]?.trim() ?: ""
                                     val password = params["password"] ?: ""
                                     val requestedDbType = params["db_type"]?.trim()?.lowercase()
+                                    val requestedProvider = params["cloud_provider"]?.trim()
                                     if (username.isBlank() || password.isBlank()) {
                                         call.respond(HttpStatusCode.BadRequest, ErrorResponse("Username and password are required"))
                                         return@post
                                     }
 
                                     val appMode = when (requestedDbType) {
-                                        "postgres", "supabase" -> DatabaseMode.SUPABASE
+                                        "postgres", "supabase", "cloud" -> DatabaseMode.SUPABASE
                                         "local", "sqlite" -> DatabaseMode.LOCAL
                                         else -> try {
                                             repository.userManager.databaseMode.first()
@@ -881,25 +922,39 @@ class LogServerService : Service() {
                                     }
 
                                     if (appMode == DatabaseMode.SUPABASE) {
-                                        if (!SupabaseManager.isConfigured()) {
+                                        val activeProvider = if (!requestedProvider.isNullOrBlank()) {
+                                            CloudProvider.fromKey(requestedProvider)
+                                        } else {
+                                            try {
+                                                repository.userManager.cloudProvider.first()
+                                            } catch (_: Exception) {
+                                                SupabaseManager.getActiveProvider()
+                                            }
+                                        }
+                                        if (!SupabaseManager.isConfigured(activeProvider)) {
                                             call.respond(
                                                 HttpStatusCode.BadRequest,
-                                                ErrorResponse("Cloud sync is not configured in this build.")
+                                                ErrorResponse("${activeProvider.label} is not configured in this build.")
                                             )
                                             return@post
                                         }
                                         if (!repository.userManager.isInternetAvailable()) {
                                             call.respond(
                                                 HttpStatusCode.ServiceUnavailable,
-                                                ErrorResponse("No internet connection. Cannot reach Supabase server.")
+                                                ErrorResponse("No internet connection. Cannot reach ${activeProvider.shortLabel} server.")
                                             )
                                             return@post
                                         }
-                                        when (val result = repository.supabaseLogService.login(username, password, persistToClientSession = false)) {
+                                        when (val result = repository.supabaseLogService.login(
+                                            username = username,
+                                            passwordPlain = password,
+                                            persistToClientSession = false,
+                                            provider = activeProvider
+                                        )) {
                                             is SupabaseLoginResult.Success -> {
                                                 val remoteUser = result.user
-                                                // Keep Supabase web sessions strictly isolated from the Android app singleton
-                                                // and from Local SQLite accounts on this device.
+                                                // Keep cloud web sessions strictly isolated per provider
+                                                // from the Android app singleton and from Local SQLite accounts.
                                                 loginRateLimiter.reset(clientKey)
                                                 call.sessions.set(
                                                     WebSession(
@@ -908,7 +963,8 @@ class LogServerService : Service() {
                                                         username = remoteUser.username,
                                                         supabaseToken = result.sessionToken,
                                                         localUserId = null,
-                                                        supabaseUserId = remoteUser.id
+                                                        supabaseUserId = remoteUser.id,
+                                                        cloudProvider = activeProvider.name
                                                     )
                                                 )
                                                 call.respond(SuccessResponse(true))
@@ -960,9 +1016,19 @@ class LogServerService : Service() {
                                     val params = call.receive<Map<String, String>>()
                                     val dbType = params["db_type"]?.trim()?.lowercase() ?: "postgres"
                                     if (dbType != "local" && dbType != "sqlite") {
+                                        val requestedProvider = params["cloud_provider"]?.trim()
+                                        val activeProvider = if (!requestedProvider.isNullOrBlank()) {
+                                            CloudProvider.fromKey(requestedProvider)
+                                        } else {
+                                            try {
+                                                repository.userManager.cloudProvider.first()
+                                            } catch (_: Exception) {
+                                                SupabaseManager.getActiveProvider()
+                                            }
+                                        }
                                         call.respond(
                                             HttpStatusCode.Forbidden,
-                                            ErrorResponse("Supabase sign up is only available inside the Android app.")
+                                            ErrorResponse("${activeProvider.label} sign up is only available inside the Android app.")
                                         )
                                         return@post
                                     }
@@ -1050,8 +1116,13 @@ class LogServerService : Service() {
                                     }
                                 }
 
+                                fun getSessionProvider(session: WebSession): CloudProvider {
+                                    return CloudProvider.fromKey(session.cloudProvider)
+                                }
+
                                 suspend fun <T> withSupabaseSession(session: WebSession, block: suspend () -> T): T {
-                                    return repository.supabaseLogService.withIsolatedSessionToken(
+                                    return repository.supabaseLogService.withIsolatedSession(
+                                        getSessionProvider(session),
                                         session.supabaseToken,
                                         block
                                     )
@@ -1063,13 +1134,14 @@ class LogServerService : Service() {
                                     block: suspend () -> T
                                 ): T {
                                     return if (mode == DatabaseMode.SUPABASE) {
-                                        repository.supabaseLogService.withIsolatedSessionToken(
+                                        repository.supabaseLogService.withIsolatedSession(
+                                            getSessionProvider(session),
                                             session.supabaseToken,
                                             block
                                         )
                                     } else {
-                                        // Local SQLite routes never need a Supabase token, and stay isolated
-                                        // from the Android app's singleton Supabase session.
+                                        // Local SQLite routes never need a cloud token, and stay isolated
+                                        // from the Android app's singleton cloud session.
                                         repository.supabaseLogService.withLocalIsolationScope(block)
                                     }
                                 }
@@ -1093,7 +1165,8 @@ class LogServerService : Service() {
                                 }
 
                                 suspend fun resolveSessionUser(session: WebSession): User? {
-                                    if (getCurrentMode(session) == DatabaseMode.SUPABASE && SupabaseManager.isConfigured()) {
+                                    val provider = getSessionProvider(session)
+                                    if (getCurrentMode(session) == DatabaseMode.SUPABASE && SupabaseManager.isConfigured(provider)) {
                                         val remoteUser = withSupabaseSession(session) {
                                             repository.supabaseLogService.fetchMe()
                                         }
@@ -1163,7 +1236,11 @@ class LogServerService : Service() {
                                             val user = resolveSessionUser(session)
                                             val uname = user?.username ?: session.username.ifBlank { "User" }
                                             val dialect = if (mode == DatabaseMode.SUPABASE) "postgres" else "sqlite"
-                                            val storageLabel = if (mode == DatabaseMode.SUPABASE) "Supabase Postgres" else "Local SQLite"
+                                            val storageLabel = if (mode == DatabaseMode.SUPABASE) {
+                                                getSessionProvider(session).label
+                                            } else {
+                                                "Local SQLite"
+                                            }
 
                                             val rawCats = repository.getAllCategoriesForMode(session.userId, mode).first()
                                             val rawTags = repository.getAllTagsForMode(session.userId, mode).first()
@@ -1229,11 +1306,12 @@ class LogServerService : Service() {
                                 }
 
                                 suspend fun resolveSupabaseConnectionInfo(session: WebSession): Pair<String, String?> {
-                                    if (!SupabaseManager.isConfigured()) {
-                                        return "not_configured" to "Cloud sync is not configured in this build."
+                                    val provider = getSessionProvider(session)
+                                    if (!SupabaseManager.isConfigured(provider)) {
+                                        return "not_configured" to "${provider.label} is not configured in this build."
                                     }
                                     if (session.supabaseToken.isBlank()) {
-                                        return "session_required" to "Sign out and sign in with Supabase mode to establish a cloud session."
+                                        return "session_required" to "Sign out and sign in with ${provider.label} mode to establish a cloud session."
                                     }
                                     val status = withSupabaseSession(session) {
                                         repository.testSupabaseConnection()
@@ -1253,29 +1331,34 @@ class LogServerService : Service() {
 
                                 get("/database-mode") {
                                     val session = call.resolvedSession()!!
+                                    val provider = getSessionProvider(session)
                                     val (st, msg) = resolveSupabaseConnectionInfo(session)
                                     call.respond(
                                         DatabaseModeResponse(
                                             current_mode = session.databaseMode,
-                                            is_supabase_configured = SupabaseManager.isConfigured(),
+                                            is_supabase_configured = SupabaseManager.isConfigured(provider),
                                             supabase_status = st,
-                                            supabase_message = msg
+                                            supabase_message = msg,
+                                            cloud_provider = provider.id,
+                                            cloud_provider_label = provider.label,
+                                            public_signup_enabled = provider.publicSignupEnabled
                                         )
                                     )
                                 }
 
                                 post("/database-mode") {
                                     val session = call.resolvedSession()!!
+                                    val provider = getSessionProvider(session)
                                     val req = call.receive<DatabaseModeRequest>()
                                     val targetMode = try {
                                         DatabaseMode.valueOf(req.mode)
                                     } catch (_: Exception) {
                                         DatabaseMode.LOCAL
                                     }
-                                    if (targetMode == DatabaseMode.SUPABASE && !SupabaseManager.isConfigured()) {
+                                    if (targetMode == DatabaseMode.SUPABASE && !SupabaseManager.isConfigured(provider)) {
                                         call.respond(
                                             HttpStatusCode.BadRequest,
-                                            ErrorResponse("Cloud sync is not configured in this build.")
+                                            ErrorResponse("${provider.label} is not configured in this build.")
                                         )
                                         return@post
                                     }
@@ -1283,7 +1366,7 @@ class LogServerService : Service() {
                                         if (session.supabaseToken.isBlank()) {
                                             call.respond(
                                                 HttpStatusCode.Unauthorized,
-                                                ErrorResponse("Please sign out and sign in with Supabase mode first to establish a secure cloud session.")
+                                                ErrorResponse("Please sign out and sign in with ${provider.label} mode first to establish a secure cloud session.")
                                             )
                                             return@post
                                         }
@@ -1295,7 +1378,7 @@ class LogServerService : Service() {
                                             is com.example.myapplication.data.supabase.SupabaseConnectionStatus.SessionRequired -> {
                                                 call.respond(
                                                     HttpStatusCode.Unauthorized,
-                                                    ErrorResponse("Please sign out and sign in with Supabase mode first to establish a secure cloud session.")
+                                                    ErrorResponse("Please sign out and sign in with ${provider.label} mode first to establish a secure cloud session.")
                                                 )
                                                 return@post
                                             }
@@ -1316,7 +1399,7 @@ class LogServerService : Service() {
                                             else -> {
                                                 call.respond(
                                                     HttpStatusCode.ServiceUnavailable,
-                                                    ErrorResponse("Cannot reach Supabase server.")
+                                                    ErrorResponse("Cannot reach ${provider.shortLabel} server.")
                                                 )
                                                 return@post
                                             }
@@ -1356,9 +1439,12 @@ class LogServerService : Service() {
                                     call.respond(
                                         DatabaseModeResponse(
                                             current_mode = targetMode.name,
-                                            is_supabase_configured = SupabaseManager.isConfigured(),
+                                            is_supabase_configured = SupabaseManager.isConfigured(provider),
                                             supabase_status = st,
-                                            supabase_message = msg
+                                            supabase_message = msg,
+                                            cloud_provider = provider.id,
+                                            cloud_provider_label = provider.label,
+                                            public_signup_enabled = provider.publicSignupEnabled
                                         )
                                     )
                                 }
@@ -1408,8 +1494,9 @@ class LogServerService : Service() {
                                     val next = params["new_password"] ?: ""
                                     val localUser = logDao.getUserById(session.userId)
                                     if (mode == DatabaseMode.SUPABASE) {
-                                        if (!SupabaseManager.isConfigured()) {
-                                            call.respond(HttpStatusCode.BadRequest, ErrorResponse("Supabase is not configured."))
+                                        val provider = getSessionProvider(session)
+                                        if (!SupabaseManager.isConfigured(provider)) {
+                                            call.respond(HttpStatusCode.BadRequest, ErrorResponse("${provider.label} is not configured."))
                                             return@post
                                         }
                                         if (next.length < 6 || next.length > 128) {
@@ -1462,7 +1549,7 @@ class LogServerService : Service() {
                                         return@get
                                     }
                                     val mode = getCurrentMode(session)
-                                    val users = if (mode == DatabaseMode.SUPABASE && SupabaseManager.isConfigured()) {
+                                    val users = if (mode == DatabaseMode.SUPABASE && SupabaseManager.isConfigured(getSessionProvider(session))) {
                                         emptyList()
                                     } else {
                                         logDao.getAllUsers().first()
@@ -2395,7 +2482,7 @@ class LogServerService : Service() {
                                     val session = call.resolvedSession()!!
                                     val mode = getCurrentMode(session)
                                     try {
-                                        val list = if (mode == DatabaseMode.SUPABASE && SupabaseManager.isConfigured()) {
+                                        val list = if (mode == DatabaseMode.SUPABASE && SupabaseManager.isConfigured(getSessionProvider(session))) {
                                             withSupabaseSession(session) {
                                                 repository.supabaseLogService.listApiTokens().map {
                                                     ApiTokenResponse(
@@ -2439,7 +2526,7 @@ class LogServerService : Service() {
                                         return@post
                                     }
                                     try {
-                                        val created = if (mode == DatabaseMode.SUPABASE && SupabaseManager.isConfigured()) {
+                                        val created = if (mode == DatabaseMode.SUPABASE && SupabaseManager.isConfigured(getSessionProvider(session))) {
                                             withSupabaseSession(session) {
                                                 val dto = repository.supabaseLogService.createApiToken(cleanName)
                                                 dto?.let {
@@ -2480,7 +2567,7 @@ class LogServerService : Service() {
                                     val mode = getCurrentMode(session)
                                     val id = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
                                     try {
-                                        val ok = if (mode == DatabaseMode.SUPABASE && SupabaseManager.isConfigured()) {
+                                        val ok = if (mode == DatabaseMode.SUPABASE && SupabaseManager.isConfigured(getSessionProvider(session))) {
                                             withSupabaseSession(session) {
                                                 repository.supabaseLogService.deleteApiToken(id)
                                             }

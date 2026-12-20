@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.myapplication.data.UserManager
 import com.example.myapplication.data.model.Category
+import com.example.myapplication.data.model.CloudProvider
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.model.LogEntry
 import com.example.myapplication.data.model.Tag
@@ -39,6 +40,7 @@ import com.example.myapplication.data.model.User
 import com.example.myapplication.data.supabase.SupabaseConnectionStatus
 import com.example.myapplication.data.supabase.SupabaseManager
 import com.example.myapplication.service.LogServerService
+import com.example.myapplication.ui.components.CloudProviderConfigDialog
 import com.example.myapplication.ui.theme.SpaceGroteskFontFamily
 import com.example.myapplication.ui.theme.SpaceMonoFontFamily
 
@@ -201,20 +203,42 @@ fun DatabaseSourceDialog(
     currentUsername: String?,
     onDismiss: () -> Unit
 ) {
-    val supabaseConfigured = remember { SupabaseManager.isConfigured() }
-    LaunchedEffect(Unit) {
+    val cloudProvider by viewModel.cloudProvider.collectAsState()
+    val cloudProviderOverrides by viewModel.cloudProviderOverrides.collectAsState()
+    val cloudProviderConfigs by viewModel.cloudProviderConfigs.collectAsState()
+    var showConfigDialog by remember { mutableStateOf(false) }
+    val activeCloudConfig = cloudProviderConfigs[cloudProvider] ?: SupabaseManager.getProviderConfig(cloudProvider)
+    val cloudConfigured = activeCloudConfig.isConfigured()
+
+    LaunchedEffect(cloudProvider) {
         viewModel.clearDatabaseSwitchError()
         viewModel.checkSupabaseConnection()
     }
 
-    val selectSupabase: () -> Unit = {
+    if (showConfigDialog) {
+        CloudProviderConfigDialog(
+            provider = cloudProvider,
+            currentOverride = cloudProviderOverrides[cloudProvider],
+            onDismiss = { showConfigDialog = false },
+            onSave = { url, anonKey, onDone ->
+                viewModel.saveCloudProviderConfig(cloudProvider, url, anonKey) { ok, err ->
+                    if (ok) {
+                        viewModel.checkSupabaseConnection()
+                    }
+                    onDone(ok, err)
+                }
+            }
+        )
+    }
+
+    val selectCloud: (CloudProvider) -> Unit = { targetProvider ->
         if (!isSwitchingDatabase) {
-            viewModel.switchDatabaseMode(DatabaseMode.SUPABASE) { ok, err ->
+            viewModel.switchDatabaseMode(DatabaseMode.SUPABASE, targetProvider) { ok, err ->
                 if (ok) {
                     onDismiss()
-                    Toast.makeText(context, "Connected to Supabase Cloud", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Connected to ${targetProvider.label}", Toast.LENGTH_SHORT).show()
                 } else {
-                    Toast.makeText(context, err ?: "Cannot connect to Supabase", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, err ?: "Cannot connect to ${targetProvider.shortLabel}", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -263,96 +287,141 @@ fun DatabaseSourceDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Choose whether to store and query logs in local SQLite or Supabase (PostgreSQL).",
+                    text = "Choose Local SQLite, Supabase, or Arianet.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp
                 )
 
-                Card(
-                    onClick = selectLocal,
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (databaseMode == DatabaseMode.LOCAL)
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        else MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (databaseMode == DatabaseMode.LOCAL) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                    ),
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val isLocalSelected = databaseMode == DatabaseMode.LOCAL
+                        Surface(
+                            onClick = selectLocal,
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isLocalSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("dialog_mode_local_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = "Local",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isLocalSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isLocalSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        CloudProvider.entries.forEach { provider ->
+                            val selected = databaseMode == DatabaseMode.SUPABASE && cloudProvider == provider
+                            Surface(
+                                onClick = { selectCloud(provider) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("dialog_provider_${provider.id}_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
+                                    Text(
+                                        text = provider.shortLabel,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val (statusDesc, statusColor) = if (databaseMode == DatabaseMode.LOCAL) {
+                    "Stored offline on device (SQLite)" to MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    when (val st = supabaseConnectionStatus) {
+                        is SupabaseConnectionStatus.Checking ->
+                            "Checking ${cloudProvider.shortLabel} connection..." to MaterialTheme.colorScheme.primary
+                        is SupabaseConnectionStatus.Connected ->
+                            "Connected • User: ${st.username ?: currentUsername ?: "active"}" to MaterialTheme.colorScheme.secondary
+                        is SupabaseConnectionStatus.Disconnected ->
+                            st.message to MaterialTheme.colorScheme.error
+                        is SupabaseConnectionStatus.SessionRequired ->
+                            st.message to MaterialTheme.colorScheme.error
+                        is SupabaseConnectionStatus.NotConfigured ->
+                            st.message to MaterialTheme.colorScheme.error
+                        is SupabaseConnectionStatus.Idle -> {
+                            if (cloudConfigured) {
+                                "Checking ${cloudProvider.shortLabel} connection..." to MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                "${cloudProvider.label} is not configured yet" to MaterialTheme.colorScheme.error
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("select_local_db_card")
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RadioButton(
-                            selected = databaseMode == DatabaseMode.LOCAL,
-                            onClick = selectLocal
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text("Local Database (SQLite)", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
-                            Text("Stored on device (SQLite)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-
-                val (statusDesc, statusColor) = when (val st = supabaseConnectionStatus) {
-                    is SupabaseConnectionStatus.Checking ->
-                        "Checking Supabase connection..." to MaterialTheme.colorScheme.primary
-                    is SupabaseConnectionStatus.Connected ->
-                        "Connected • User: ${st.username ?: currentUsername ?: "active"}" to MaterialTheme.colorScheme.secondary
-                    is SupabaseConnectionStatus.Disconnected ->
-                        st.message to MaterialTheme.colorScheme.error
-                    is SupabaseConnectionStatus.SessionRequired ->
-                        st.message to MaterialTheme.colorScheme.error
-                    is SupabaseConnectionStatus.NotConfigured ->
-                        st.message to MaterialTheme.colorScheme.error
-                    is SupabaseConnectionStatus.Idle -> {
-                        if (supabaseConfigured) {
-                            "Checking Supabase connection..." to MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            "Cloud sync is not configured in this build" to MaterialTheme.colorScheme.error
-                        }
-                    }
-                }
-
-                Card(
-                    onClick = selectSupabase,
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (databaseMode == DatabaseMode.SUPABASE)
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        else MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (databaseMode == DatabaseMode.SUPABASE) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("select_supabase_db_card")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isSwitchingDatabase || supabaseConnectionStatus is SupabaseConnectionStatus.Checking) {
+                        if (isSwitchingDatabase || (databaseMode == DatabaseMode.SUPABASE && supabaseConnectionStatus is SupabaseConnectionStatus.Checking)) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp).padding(2.dp),
+                                modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp
                             )
-                        } else {
-                            RadioButton(
-                                selected = databaseMode == DatabaseMode.SUPABASE,
-                                onClick = selectSupabase,
-                                colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary)
-                            )
+                            Spacer(modifier = Modifier.width(10.dp))
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Supabase (PostgreSQL)", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
+                            Text(
+                                text = if (databaseMode == DatabaseMode.LOCAL) "Local Database (SQLite)" else cloudProvider.label,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 13.5.sp
+                            )
                             Text(statusDesc, fontSize = 11.sp, color = statusColor)
                         }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (databaseMode == DatabaseMode.LOCAL) {
+                            "Offline workspace"
+                        } else {
+                            "Public signup & OTP enabled"
+                        },
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(
+                        onClick = { showConfigDialog = true },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("dialog_configure_cloud_button")
+                    ) {
+                        Text("Configure Endpoint", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -375,7 +444,7 @@ fun DatabaseSourceDialog(
                             TextButton(
                                 onClick = { viewModel.checkSupabaseConnection() },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.align(Alignment.End)
+                                modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)
                             ) {
                                 Text("Retry Check", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
@@ -885,14 +954,15 @@ fun DeleteAccountDialog(
     username: String,
     databaseMode: DatabaseMode,
     onDismiss: () -> Unit,
-    onConfirm: (currentPassword: String, onError: (String) -> Unit) -> Unit
+    onConfirm: (currentPassword: String, onError: (String) -> Unit) -> Unit,
+    cloudProvider: CloudProvider = CloudProvider.SUPABASE
 ) {
     var currentPassword by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isDeleting by remember { mutableStateOf(false) }
 
     val scopeText = if (databaseMode == DatabaseMode.SUPABASE) {
-        "This permanently deletes your cloud account ($username) and all synced logs, categories, tags, sessions, and API tokens from Supabase. This action cannot be undone."
+        "This permanently deletes your cloud account ($username) and all synced logs, categories, tags, sessions, and API tokens from ${cloudProvider.label}. This action cannot be undone."
     } else {
         "This permanently deletes your local account ($username) and all local logs, categories, tags, attachments, and API tokens from this device. This action cannot be undone."
     }
@@ -1004,7 +1074,8 @@ fun AdminUsersDialog(
         password: String,
         mustChangePassword: Boolean,
         onDone: (Boolean, String?) -> Unit
-    ) -> Unit
+    ) -> Unit,
+    cloudProvider: CloudProvider = CloudProvider.SUPABASE
 ) {
     var newUsername by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
@@ -1036,7 +1107,7 @@ fun AdminUsersDialog(
                         fontSize = 17.sp
                     )
                 }
-                IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onRefresh) {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh users", modifier = Modifier.size(18.dp))
                 }
             }
@@ -1050,7 +1121,7 @@ fun AdminUsersDialog(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Text(
-                            text = "Public signup is closed. The production CMS RPC API does not expose user listing or account creation from client apps. Manage user accounts directly in your Supabase database.",
+                            text = "Public signup is closed. The production CMS RPC API does not expose user listing or account creation from client apps. Manage user accounts directly in your ${cloudProvider.label} backend.",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(12.dp)

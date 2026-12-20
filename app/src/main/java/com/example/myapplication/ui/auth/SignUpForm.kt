@@ -47,6 +47,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.myapplication.data.model.CloudAuthPolicy
+import com.example.myapplication.data.model.CloudProvider
 import com.example.myapplication.ui.components.TurnstileWidget
 import com.example.myapplication.ui.theme.GeistFontFamily
 
@@ -60,7 +62,8 @@ fun SignUpForm(
     onSubmitLocal: (username: String, password: String) -> Unit,
     onSubmitSupabase: (email: String, username: String, password: String, turnstileToken: String) -> Unit,
     onTurnstileError: (String) -> Unit,
-    onSwitchToSignIn: () -> Unit
+    onSwitchToSignIn: () -> Unit,
+    cloudProvider: CloudProvider = CloudProvider.SUPABASE
 ) {
     BackHandler(onBack = onSwitchToSignIn)
 
@@ -86,7 +89,8 @@ fun SignUpForm(
     val isUsernameValid = cleanUsername.length in 2..64
     val isPasswordValid = password.length in 6..128
     val isConfirmValid = isLocalMode || (confirmPassword == password && confirmPassword.isNotEmpty())
-    val hasValidToken = isLocalMode || !turnstileToken.isNullOrBlank()
+    val mountTurnstile = !isLocalMode && CloudAuthPolicy.shouldMountTurnstile(cloudProvider)
+    val hasValidToken = !mountTurnstile || !turnstileToken.isNullOrBlank()
 
     val isSubmitEnabled = !loading &&
         isEmailValid &&
@@ -268,19 +272,21 @@ fun SignUpForm(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            if (mountTurnstile) {
+                Spacer(modifier = Modifier.height(16.dp))
 
-            TurnstileWidget(
-                resetTrigger = turnstileResetTrigger,
-                onToken = { token -> turnstileToken = token },
-                onExpired = { turnstileToken = null },
-                onError = { msg ->
-                    turnstileToken = null
-                    onTurnstileError(msg)
-                },
-                isDarkTheme = isDarkTheme,
-                modifier = Modifier.testTag("signup_turnstile_widget")
-            )
+                TurnstileWidget(
+                    resetTrigger = turnstileResetTrigger,
+                    onToken = { token -> turnstileToken = token },
+                    onExpired = { turnstileToken = null },
+                    onError = { msg ->
+                        turnstileToken = null
+                        onTurnstileError(msg)
+                    },
+                    isDarkTheme = isDarkTheme,
+                    modifier = Modifier.testTag("signup_turnstile_widget")
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(20.dp))

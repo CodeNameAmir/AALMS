@@ -32,12 +32,25 @@ interface SupabaseConfigProvider {
     fun isConfigured(): Boolean
     fun supabaseUrl(): String
     fun anonKey(): String
+
+    fun isConfigured(provider: com.example.myapplication.data.model.CloudProvider): Boolean = isConfigured()
+    fun supabaseUrl(provider: com.example.myapplication.data.model.CloudProvider): String = supabaseUrl()
+    fun anonKey(provider: com.example.myapplication.data.model.CloudProvider): String = anonKey()
 }
 
 object BuildConfigSupabaseConfigProvider : SupabaseConfigProvider {
     override fun isConfigured(): Boolean = SupabaseManager.isConfigured()
     override fun supabaseUrl(): String = SupabaseManager.getSupabaseUrl()
     override fun anonKey(): String = SupabaseManager.getSupabaseAnonKey()
+
+    override fun isConfigured(provider: com.example.myapplication.data.model.CloudProvider): Boolean =
+        SupabaseManager.isConfigured(provider)
+
+    override fun supabaseUrl(provider: com.example.myapplication.data.model.CloudProvider): String =
+        SupabaseManager.getSupabaseUrl(provider)
+
+    override fun anonKey(provider: com.example.myapplication.data.model.CloudProvider): String =
+        SupabaseManager.getSupabaseAnonKey(provider)
 }
 
 class KtorSupabaseHttpTransport : SupabaseHttpTransport {

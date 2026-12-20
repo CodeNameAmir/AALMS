@@ -11,12 +11,12 @@ It supports both offline-first **Local SQLite (Room)** storage and **Supabase Cl
 ### Native Android App
 - **Material 3 Compose UI**: Edge-to-edge layouts, adaptive splash and launcher icon, dark-first styling with customizable accent themes, and bundled fonts (**Space Grotesk**, **Geist**, **Space Mono**, and **Vazirmatn**).
 - **RTL-Safe Bilingual Support**: App chrome remains LTR so controls and chips do not mirror unexpectedly, log message text detects direction automatically (`TextDirection.Content`), and the sign-in screen supports `EN` / `FA`.
-- **Dual Storage Modes & Sync**: Switch between **Local SQLite (Room)** and **Supabase Cloud (PostgreSQL)** with connectivity checks and recovery actions (`Retry` / `Switch to Local`).
-- **Logs, Categories, Tags & Pinning**: Create, edit, pin, delete, search, and filter logs by category, `#tag`, pinned status, or attachments (file attachments are **Local SQLite mode only** and are not synced to Supabase).
+- **Dual Storage Modes & Flat 3-Way Selector**: Switch directly between **Local**, **Supabase**, and **Arianet** from a single flat selector on the sign-in screen, database source dialog, and embedded web login. Both cloud backends use strictly `lb_*` RPC calls with connectivity checks and recovery actions (`Retry` / `Switch to Local`).
+- **Logs, Categories, Tags & Pinning**: Create, edit, pin, delete, search, and filter logs by category, `#tag`, pinned status, or attachments (file attachments are **Local SQLite mode only** and are not synced to cloud backends).
 - **Import / Export & Analytics**: JSON/CSV import and export (2 MB import cap, CSV formula-injection neutralization) plus summary statistics by category, tag, and day.
 - **Public Auth Flows**:
   - **Local mode**: In-app username/password login and self-service registration (blocking reserved `admin` username).
-  - **Cloud mode**: Email OTP sign-up and resend protected by **Cloudflare Turnstile**, email verification via `lb_verify_email`, login by username or email, forced password-change enforcement, and session-token rotation on password change.
+  - **Supabase (Global)** & **Arianet (Iran)**: Identical full public auth flow—email OTP sign-up and resend protected by **Cloudflare Turnstile** (`/functions/v1/public-auth`), email verification via `lb_verify_email`, RAM-only post-OTP auto-login (`PendingAutoLoginBuffer`), login by username or email, forced password-change enforcement, and session-token rotation on password change.
 - **Embedded Web Server Controls**: Toggle the local HTTP/SSE server from the in-app header pill or Android's **Quick Settings Tile** (`LogServerTileService`).
 
 ### Embedded Ktor Web Dashboard
@@ -128,28 +128,33 @@ Exact versions read from the repository build configuration:
    SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
    SUPABASE_KEY=YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY
    TURNSTILE_SITE_KEY=YOUR_TURNSTILE_SITE_KEY
+   ARIANET_URL=https://<project-ref>.baas.arianet.app
+   ARIANET_ANON_KEY=your_arianet_anon_key
    ```
-   > Never commit `.env`. The Secrets Gradle Plugin injects these keys into `BuildConfig` at build time.
-   > In `SupabaseManager.kt`, `isConfigured()` treats any `SUPABASE_KEY` starting with `your_` (lowercase) as unconfigured.
+   > Never commit `.env`. `SUPABASE_URL`, `SUPABASE_KEY`, and `TURNSTILE_SITE_KEY` are injected by the Secrets Gradle Plugin. `ARIANET_URL` and `ARIANET_ANON_KEY` are resolved in `app/build.gradle.kts` from environment variables first (Google AI Studio secrets & GitHub Actions), falling back to Gradle properties / `.env` / existing `local.properties`, and defaulting to `""`.
+   > In `SupabaseManager.kt` / `CloudProviderValidation`, any placeholder key starting with `your_` (lowercase) or URL containing `<project-ref>` / `YOUR_PROJECT_REF` is treated as unconfigured.
+   > You can also override each provider's public HTTPS endpoint URL and public `anon` key directly inside the app (**Configure** button on the sign-in screen or inside **Select Database Source**).
 3. **Build and run:**
    ```bash
    ./gradlew :app:assembleDebug
    ```
-4. Switch storage mode to **Supabase Cloud** inside the app (sign-in screen or Settings), sign up or sign in, and verify end-to-end sync.
+4. Select **Local**, **Supabase**, or **Arianet** directly on the sign-in screen (or inside **Select Database Source**), sign in, and verify end-to-end sync.
 
 ---
 
 ## Configuration Reference
 
-### 1. Android Client Configuration (`.env` / `BuildConfig`)
+### 1. Android Client Configuration (Environment Secrets / `.env` / `BuildConfig`)
 
-Injected by the Secrets Gradle Plugin (`propertiesFileName = ".env"`, `defaultPropertiesFileName = ".env.example"`).
+Supabase keys and `TURNSTILE_SITE_KEY` are injected by the Secrets Gradle Plugin (`propertiesFileName = ".env"`, `defaultPropertiesFileName = ".env.example"`). `ARIANET_URL` and `ARIANET_ANON_KEY` are injected directly in `app/build.gradle.kts` (`System.getenv` → Gradle properties → `.env` → existing `local.properties` → `""`).
 
 | Key | Purpose | Required | Scope |
 | --- | --- | --- | --- |
-| `SUPABASE_URL` | Base HTTPS URL of your Supabase project (`https://YOUR_PROJECT_REF.supabase.co`) | Cloud mode | **Public (client-safe)** |
-| `SUPABASE_KEY` | Supabase publishable / `anon` API key | Cloud mode | **Public (client-safe)** |
-| `TURNSTILE_SITE_KEY` | Cloudflare Turnstile public site key used by `TurnstileWidget` (falls back to a default constant in `SupabaseManager.kt` if blank) | Optional (recommended for self-hosting) | **Public (client-safe)** |
+| `SUPABASE_URL` | Base HTTPS URL of your Supabase project (`https://YOUR_PROJECT_REF.supabase.co`) | Supabase profile | **Public (client-safe)** |
+| `SUPABASE_KEY` | Supabase publishable / `anon` API key | Supabase profile | **Public (client-safe)** |
+| `ARIANET_URL` | Base HTTPS URL of your Arianet project (`https://<project-ref>.baas.arianet.app`) | Arianet profile | **Public (client-safe)** |
+| `ARIANET_ANON_KEY` | Arianet public `anon` API key (`service_role` keys are rejected) | Arianet profile | **Public (client-safe)** |
+| `TURNSTILE_SITE_KEY` | Cloudflare Turnstile public site key used by `TurnstileWidget` (Supabase & Arianet) | Optional (recommended for self-hosting) | **Public (client-safe)** |
 | `TURNSTILE_BASE_URL` | Hardcoded `buildConfigField` (`"https://localhost/"`) in `app/build.gradle.kts` used as the WebView base URL for Turnstile | Built-in | **Public (client-safe)** |
 
 ### 2. Build & Release Signing Configuration
@@ -247,7 +252,7 @@ Compare the output hash against the corresponding line in `SHA256SUMS.txt` (or t
 `.github/workflows/release.yml` runs on pushes to tags matching `v*` (or manual `workflow_dispatch` with a `tag` input):
 1. Validates required signing secrets and fails fast if any are missing.
 2. Runs `./gradlew :app:testDebugUnitTest --no-daemon`.
-3. Decodes `ANDROID_KEYSTORE_BASE64` to a temporary `.jks` file and writes only public client configuration (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `TURNSTILE_SITE_KEY`) into a temporary `.env` file (both deleted in an `if: always()` cleanup step).
+3. Decodes `ANDROID_KEYSTORE_BASE64` to a temporary `.jks` file, writes public Supabase config (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `TURNSTILE_SITE_KEY`) to a temporary `.env` file (deleted in `if: always()`), and passes `ARIANET_URL` and `ARIANET_ANON_KEY` directly as environment variables to the Gradle build steps (no committed `.env` required).
 4. Builds R8-minified, signed Release APKs (`Logbook-<tag>-arm64-v8a.apk`, `Logbook-<tag>-armeabi-v7a.apk`, `Logbook-<tag>-universal.apk`) and `Logbook-<tag>.aab`.
 5. Verifies signatures with `apksigner` / `jarsigner`, generates and checks `SHA256SUMS.txt`, and publishes all assets plus `SHA256SUMS.txt` to the GitHub Release.
 
@@ -263,9 +268,11 @@ Configure under **Repository Settings → Secrets and variables → Actions**:
 | `ANDROID_KEY_PASSWORD` | Secret (required) | Signing key password (fallback: `RELEASE_KEY_PASSWORD`) |
 | `SUPABASE_URL` | Secret or Variable (optional) | Public Supabase project URL for Cloud mode |
 | `SUPABASE_ANON_KEY` | Secret or Variable (optional) | Public Supabase `anon`/publishable key (workflow also falls back to legacy `SUPABASE_KEY` if set; mapped to `.env` `SUPABASE_KEY` for `BuildConfig`) |
+| `ARIANET_URL` | Secret or Variable (optional) | Public Arianet project URL (`https://<project-ref>.baas.arianet.app`), passed directly via Gradle env |
+| `ARIANET_ANON_KEY` | Secret or Variable (optional) | Public Arianet `anon` key, passed directly via Gradle env |
 | `TURNSTILE_SITE_KEY` | Secret or Variable (optional) | Public Cloudflare Turnstile site key |
 
-> Never add `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, or `TURNSTILE_SECRET_KEY` to GitHub Actions Android build secrets or Gradle properties.
+> Never add `SUPABASE_SERVICE_ROLE_KEY`, `ARIANET_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, or `TURNSTILE_SECRET_KEY` to GitHub Actions Android build secrets or Gradle properties.
 
 ---
 
@@ -273,8 +280,9 @@ Configure under **Repository Settings → Secrets and variables → Actions**:
 
 Key safeguards verified directly in this codebase:
 
-- **Encrypted Cloud Session Tokens**: `AndroidKeystoreTokenCipher` wraps Supabase session tokens with **256-bit AES-GCM** (`enc_v1:` prefix) backed by Android Keystore before storing them in DataStore (`user_prefs`), auto-migrating legacy plaintext values.
-- **In-Memory Auto-Login Buffer**: `PendingAutoLoginBuffer` holds passwords solely in memory for one-shot post-OTP sign-in and clears them immediately on consume or `onCleared()`.
+- **Encrypted Per-Provider Cloud Session Tokens**: `CloudProfileTokenVault` and `AndroidKeystoreTokenCipher` wrap `lbs_...` session tokens with **256-bit AES-GCM** (`enc_v1:` prefix) backed by Android Keystore under separate DataStore keys per cloud provider (`supabase_token` for Supabase Global, `arianet_token` for Arianet Iran), preventing cross-backend token leakage and auto-migrating legacy plaintext values.
+- **Clean Provider Switching**: Switching between Supabase and Arianet clears transient in-memory credentials (`PendingAutoLoginBuffer`, active `sessionToken`, cached workspace) and resets active auth state while keeping each provider's encrypted token isolated.
+- **In-Memory Auto-Login Buffer**: `PendingAutoLoginBuffer` holds passwords solely in memory for one-shot post-OTP sign-in and clears them immediately on consume, provider switch, or `onCleared()`.
 - **Locked-Down Database Architecture**: [`supabase/schema.sql`](supabase/schema.sql) enables RLS with zero open policies, revokes all direct table access from `PUBLIC`, `anon`, and `authenticated`, and exposes only parameterized `SECURITY DEFINER` RPCs with a fixed `search_path`. Every workspace RPC derives `user_id` strictly from a hashed session token (`lb_sessions`), never from client input.
 - **Network & Backup Hardening**: `requireHttpsUrl` enforces HTTPS for Supabase traffic; strict JSON parsing (`isLenient = false`); `network_security_config.xml` disables cleartext globally except `localhost`/`127.0.0.1`; `android:allowBackup="false"` with explicit exclusions in `backup_rules.xml` and `data_extraction_rules.xml`.
 - **Embedded Web Server Protections** (`LogServerService` & `WebServerSecurity`):

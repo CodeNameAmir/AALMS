@@ -37,6 +37,7 @@ jobs:
       apk_universal_sha256: ${{ steps.package.outputs.apk_universal_sha256 }}
       aab_sha256: ${{ steps.package.outputs.aab_sha256 }}
       supabase_configured: ${{ steps.env_config.outputs.supabase_configured }}
+      arianet_configured: ${{ steps.env_config.outputs.arianet_configured }}
 
     steps:
       - name: Determine and validate release version
@@ -117,6 +118,8 @@ jobs:
           SUPABASE_URL_SECRET: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
           SUPABASE_ANON_KEY_SECRET: ${{ secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY || secrets.SUPABASE_KEY || vars.SUPABASE_KEY }}
           TURNSTILE_SITE_KEY_SECRET: ${{ secrets.TURNSTILE_SITE_KEY || vars.TURNSTILE_SITE_KEY }}
+          ARIANET_URL_SECRET: ${{ secrets.ARIANET_URL || vars.ARIANET_URL }}
+          ARIANET_ANON_KEY_SECRET: ${{ secrets.ARIANET_ANON_KEY || vars.ARIANET_ANON_KEY }}
         run: |
           KEYSTORE_PATH="${{ runner.temp }}/release-keystore.jks"
           printf '%s' "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_PATH"
@@ -157,7 +160,17 @@ jobs:
             echo "Public Supabase configuration injected into build environment (value redacted)."
           else
             echo "supabase_configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::SUPABASE_ANON_KEY is missing or still a placeholder. The built APK will only support Local SQLite. Add SUPABASE_ANON_KEY (publishable/anon key) under Repository Settings -> Secrets and variables -> Actions."
+            echo "::warning::SUPABASE_ANON_KEY is missing or still a placeholder. Supabase Cloud mode will be unconfigured unless set at runtime. Add SUPABASE_ANON_KEY (publishable/anon key) under Repository Settings -> Secrets and variables -> Actions."
+          fi
+
+          ARIANET_URL_CLEAN="$(clean_val "$ARIANET_URL_SECRET")"
+          ARIANET_ANON_KEY_CLEAN="$(clean_val "$ARIANET_ANON_KEY_SECRET")"
+          if [ -n "$ARIANET_URL_CLEAN" ] && [ -n "$ARIANET_ANON_KEY_CLEAN" ] && [[ "$ARIANET_ANON_KEY_CLEAN" != your_* ]]; then
+            echo "arianet_configured=true" >> "$GITHUB_OUTPUT"
+            echo "Public Arianet configuration will be passed to Gradle via environment variables (value redacted)."
+          else
+            echo "arianet_configured=false" >> "$GITHUB_OUTPUT"
+            echo "Arianet public secrets are unset or placeholder (optional; can also be configured at runtime)."
           fi
 
       - name: Build signed Release APKs (arm64-v8a, armeabi-v7a & universal)
@@ -166,6 +179,8 @@ jobs:
           RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.RELEASE_KEY_PASSWORD }}
+          ARIANET_URL: ${{ secrets.ARIANET_URL || vars.ARIANET_URL }}
+          ARIANET_ANON_KEY: ${{ secrets.ARIANET_ANON_KEY || vars.ARIANET_ANON_KEY }}
         run: |
           ./gradlew :app:assembleRelease \
             -PenableAbiSplits=true \
@@ -179,15 +194,18 @@ jobs:
           RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.RELEASE_KEY_PASSWORD }}
+          ARIANET_URL: ${{ secrets.ARIANET_URL || vars.ARIANET_URL }}
+          ARIANET_ANON_KEY: ${{ secrets.ARIANET_ANON_KEY || vars.ARIANET_ANON_KEY }}
         run: |
           ./gradlew :app:bundleRelease \
             -PversionName="${{ steps.version.outputs.version_name }}" \
             -PversionCode="${{ steps.version.outputs.version_code }}" \
             --no-daemon
 
-      - name: Verify BuildConfig Supabase injection (redacted)
+      - name: Verify BuildConfig Cloud injection (redacted)
         env:
           EXPECT_SUPABASE: ${{ steps.env_config.outputs.supabase_configured }}
+          EXPECT_ARIANET: ${{ steps.env_config.outputs.arianet_configured }}
         run: |
           BC_FILE="app/build/generated/source/buildConfig/release/com/example/myapplication/BuildConfig.java"
           if [ ! -f "$BC_FILE" ]; then
@@ -201,9 +219,23 @@ jobs:
           val = m.group(1).strip() if m else ''
           print('true' if val and not val.startswith('your_') else 'false')
           ")
+          HAS_ARIANET=$(python3 -c "
+          import re, pathlib
+          text = pathlib.Path('$BC_FILE').read_text(encoding='utf-8')
+          mu = re.search(r'ARIANET_URL\s*=\s*\"([^\"]*)\"', text)
+          mk = re.search(r'ARIANET_ANON_KEY\s*=\s*\"([^\"]*)\"', text)
+          u = mu.group(1).strip() if mu else ''
+          k = mk.group(1).strip() if mk else ''
+          print('true' if u and k and not k.startswith('your_') else 'false')
+          ")
           echo "Release BuildConfig SUPABASE_KEY configured: ${HAS_KEY}"
+          echo "Release BuildConfig ARIANET_URL/ARIANET_ANON_KEY configured: ${HAS_ARIANET}"
           if [ "$EXPECT_SUPABASE" = "true" ] && [ "$HAS_KEY" != "true" ]; then
             echo "::error::SUPABASE_ANON_KEY was provided, but it was not injected into Release BuildConfig.java."
+            exit 1
+          fi
+          if [ "$EXPECT_ARIANET" = "true" ] && [ "$HAS_ARIANET" != "true" ]; then
+            echo "::error::ARIANET_URL/ARIANET_ANON_KEY were provided, but they were not injected into Release BuildConfig.java."
             exit 1
           fi
 
@@ -332,6 +364,7 @@ jobs:
           APK_UNIVERSAL_SHA256: ${{ needs.build.outputs.apk_universal_sha256 }}
           AAB_SHA256: ${{ needs.build.outputs.aab_sha256 }}
           SUPABASE_CONFIGURED: ${{ needs.build.outputs.supabase_configured }}
+          ARIANET_CONFIGURED: ${{ needs.build.outputs.arianet_configured }}
         run: |
           NOTES_FILE="$(mktemp)"
           trap 'rm -f "$NOTES_FILE"' EXIT
@@ -345,9 +378,14 @@ jobs:
             printf '## Release %s\n\n' "$RELEASE_TAG" > "$NOTES_FILE"
           fi
 
-          SUPABASE_STATUS="Not configured (Local SQLite only — set \`SUPABASE_ANON_KEY\` GitHub Secret)"
+          SUPABASE_STATUS="Not configured (set \`SUPABASE_ANON_KEY\` GitHub Secret or configure in-app)"
           if [ "$SUPABASE_CONFIGURED" = "true" ]; then
             SUPABASE_STATUS="Configured"
+          fi
+
+          ARIANET_STATUS="Not configured (set \`ARIANET_URL\` & \`ARIANET_ANON_KEY\` GitHub Secrets or configure in-app)"
+          if [ "$ARIANET_CONFIGURED" = "true" ]; then
+            ARIANET_STATUS="Configured"
           fi
 
           {
@@ -355,7 +393,8 @@ jobs:
             printf -- '- **Package ID:** `com.cna.logbook`\n'
             printf -- '- **Version Name:** `%s`\n' "${VERSION_NAME}"
             printf -- '- **Version Code:** `%s`\n' "${VERSION_CODE}"
-            printf -- '- **Supabase Cloud:** %s\n\n' "${SUPABASE_STATUS}"
+            printf -- '- **Supabase Cloud:** %s\n' "${SUPABASE_STATUS}"
+            printf -- '- **Arianet Cloud:** %s\n\n' "${ARIANET_STATUS}"
             printf '| Asset | Target / Purpose | SHA-256 |\n'
             printf '| --- | --- | --- |\n'
             printf '| `%s` | **Recommended** — Modern 64-bit Android phones (`arm64-v8a`) | `%s` |\n' "${APK_ARM64_FILENAME}" "${APK_ARM64_SHA256}"

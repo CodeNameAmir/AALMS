@@ -1,6 +1,7 @@
 package com.example.myapplication.data
 
 import com.example.myapplication.data.model.Category
+import com.example.myapplication.data.model.CloudProvider
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.model.ExternalLogEntry
 import com.example.myapplication.data.model.LogAttachment
@@ -43,8 +44,11 @@ class LogRepository(
 ) {
 
     val databaseMode: Flow<DatabaseMode> = userManager.databaseMode
+    val cloudProvider: Flow<CloudProvider> = userManager.cloudProvider
     val supabaseError: StateFlow<String?> = supabaseLogService.workspaceError
     val supabaseConnectionStatus: StateFlow<SupabaseConnectionStatus> = supabaseLogService.connectionStatus
+
+    suspend fun activeCloudProvider(): CloudProvider = userManager.cloudProvider.first()
 
     fun isInternetAvailable(): Boolean = userManager.isInternetAvailable()
 
@@ -64,7 +68,9 @@ class LogRepository(
         return supabaseLogService.refreshWorkspaceNow(userId, forceEmit = forceEmit)
     }
 
-    fun reportSupabaseOffline(message: String = "No internet connection. Cannot reach Supabase server.") {
+    fun reportSupabaseOffline(
+        message: String = "No internet connection. Cannot reach ${SupabaseManager.getActiveProvider().shortLabel} server."
+    ) {
         supabaseLogService.reportOffline(message)
     }
 
@@ -662,14 +668,15 @@ class LogRepository(
     }
 
     suspend fun syncLocalToSupabase(userId: String, localUserIdOverride: String? = null): Int {
-        if (!SupabaseManager.isConfigured()) {
-            throw IllegalStateException("Cloud sync is not configured in this build.")
+        val provider = userManager.cloudProvider.first()
+        if (!SupabaseManager.isConfigured(provider)) {
+            throw IllegalStateException("${provider.label} is not configured yet. Set its endpoint URL and anon key first.")
         }
         if (!userManager.isInternetAvailable()) {
-            throw IllegalStateException("No internet connection. Cannot reach Supabase server.")
+            throw IllegalStateException("No internet connection. Cannot reach ${provider.shortLabel} server.")
         }
         if (!supabaseLogService.hasActiveSession()) {
-            throw IllegalStateException("Sign out and sign in with Supabase mode first to establish a secure cloud session.")
+            throw IllegalStateException("Sign out and sign in with ${provider.label} mode first to establish a secure cloud session.")
         }
 
         val cloudUserId = userManager.getEffectiveSupabaseUserId() ?: userId
@@ -706,14 +713,15 @@ class LogRepository(
     }
 
     suspend fun syncSupabaseToLocal(userId: String, localUserIdOverride: String? = null): Int {
-        if (!SupabaseManager.isConfigured()) {
-            throw IllegalStateException("Cloud sync is not configured in this build.")
+        val provider = userManager.cloudProvider.first()
+        if (!SupabaseManager.isConfigured(provider)) {
+            throw IllegalStateException("${provider.label} is not configured yet. Set its endpoint URL and anon key first.")
         }
         if (!userManager.isInternetAvailable()) {
-            throw IllegalStateException("No internet connection. Cannot reach Supabase server.")
+            throw IllegalStateException("No internet connection. Cannot reach ${provider.shortLabel} server.")
         }
         if (!supabaseLogService.hasActiveSession()) {
-            throw IllegalStateException("Sign out and sign in with Supabase mode first to establish a secure cloud session.")
+            throw IllegalStateException("Sign out and sign in with ${provider.label} mode first to establish a secure cloud session.")
         }
 
         val cloudUserId = userManager.getEffectiveSupabaseUserId() ?: userId

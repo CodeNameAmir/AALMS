@@ -7,9 +7,14 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.myapplication.data.model.Category
+import com.example.myapplication.data.model.CloudProvider
+import com.example.myapplication.data.model.CloudProviderConfig
+import com.example.myapplication.data.model.CloudProviderValidation
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.model.Tag
 import com.example.myapplication.data.model.User
+import com.example.myapplication.data.supabase.CloudProfileTokenVault
+import com.example.myapplication.data.supabase.ProviderTokenBackingStore
 import com.example.myapplication.data.supabase.SupabaseLogService
 import com.example.myapplication.data.supabase.SupabaseLoginResult
 import com.example.myapplication.data.supabase.SupabaseManager
@@ -21,7 +26,6 @@ import com.example.myapplication.util.FileUtils
 import com.example.myapplication.util.NetworkUtils
 import com.example.myapplication.util.PasswordUtils
 import com.example.myapplication.util.TokenCipher
-import com.example.myapplication.util.TokenDecryptResult
 import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -69,13 +73,37 @@ class UserManager(
     private val LOCAL_USERNAME_KEY = stringPreferencesKey("local_username")
     private val SUPABASE_USER_ID_KEY = stringPreferencesKey("supabase_user_id")
     private val SUPABASE_USERNAME_KEY = stringPreferencesKey("supabase_username")
+    private val ARIANET_USER_ID_KEY = stringPreferencesKey("arianet_user_id")
+    private val ARIANET_USERNAME_KEY = stringPreferencesKey("arianet_username")
     private val DATABASE_MODE_KEY = stringPreferencesKey("database_mode")
+    private val CLOUD_PROVIDER_KEY = stringPreferencesKey("cloud_provider")
     private val MUST_CHANGE_PASSWORD_KEY = booleanPreferencesKey("must_change_password")
-    private val SUPABASE_TOKEN_KEY = stringPreferencesKey("supabase_token")
+    private val SUPABASE_TOKEN_KEY = stringPreferencesKey(CloudProfileTokenVault.SUPABASE_TOKEN_KEY_NAME)
+    private val ARIANET_TOKEN_KEY = stringPreferencesKey(CloudProfileTokenVault.ARIANET_TOKEN_KEY_NAME)
+    private val SUPABASE_URL_OVERRIDE_KEY = stringPreferencesKey("supabase_url_override")
+    private val SUPABASE_ANON_KEY_OVERRIDE_KEY = stringPreferencesKey("supabase_anon_key_override")
+    private val ARIANET_URL_OVERRIDE_KEY = stringPreferencesKey("arianet_url_override")
+    private val ARIANET_ANON_KEY_OVERRIDE_KEY = stringPreferencesKey("arianet_anon_key_override")
     private val SERVER_PORT_KEY = intPreferencesKey("server_port")
     private val ACCENT_KEY = stringPreferencesKey("obsidian_accent")
     private val LOCAL_API_TOKENS_KEY = stringPreferencesKey("local_api_tokens")
     private val tokenJson = Json { ignoreUnknownKeys = true }
+
+    private val tokenVault = CloudProfileTokenVault(
+        backingStore = object : ProviderTokenBackingStore {
+            override suspend fun read(key: String): String? =
+                context.dataStore.data.first()[stringPreferencesKey(key)]
+
+            override suspend fun write(key: String, value: String) {
+                context.dataStore.edit { prefs -> prefs[stringPreferencesKey(key)] = value }
+            }
+
+            override suspend fun remove(key: String) {
+                context.dataStore.edit { prefs -> prefs.remove(stringPreferencesKey(key)) }
+            }
+        },
+        tokenCipher = tokenCipher
+    )
 
     companion object {
         const val DEFAULT_SERVER_PORT = 8080
@@ -83,34 +111,64 @@ class UserManager(
         const val MAX_SERVER_PORT = 65535
     }
 
+    private fun tokenKeyFor(provider: CloudProvider) = when (provider) {
+        CloudProvider.SUPABASE -> SUPABASE_TOKEN_KEY
+        CloudProvider.ARIANET -> ARIANET_TOKEN_KEY
+    }
+
+    private fun userIdKeyFor(provider: CloudProvider) = when (provider) {
+        CloudProvider.SUPABASE -> SUPABASE_USER_ID_KEY
+        CloudProvider.ARIANET -> ARIANET_USER_ID_KEY
+    }
+
+    private fun usernameKeyFor(provider: CloudProvider) = when (provider) {
+        CloudProvider.SUPABASE -> SUPABASE_USERNAME_KEY
+        CloudProvider.ARIANET -> ARIANET_USERNAME_KEY
+    }
+
+    private fun urlOverrideKeyFor(provider: CloudProvider) = when (provider) {
+        CloudProvider.SUPABASE -> SUPABASE_URL_OVERRIDE_KEY
+        CloudProvider.ARIANET -> ARIANET_URL_OVERRIDE_KEY
+    }
+
+    private fun anonKeyOverrideKeyFor(provider: CloudProvider) = when (provider) {
+        CloudProvider.SUPABASE -> SUPABASE_ANON_KEY_OVERRIDE_KEY
+        CloudProvider.ARIANET -> ARIANET_ANON_KEY_OVERRIDE_KEY
+    }
+
     init {
-        supabaseLogService.setTokenProvider {
-            readDecryptedSupabaseToken()
+        supabaseLogService.setScopedTokenProvider { provider ->
+            tokenVault.readToken(provider)
         }
-        supabaseLogService.setTokenUpdatedListener { newToken ->
-            val encrypted = encryptTokenForStorage(newToken)
+        supabaseLogService.setScopedTokenUpdatedListener { provider, newToken ->
+            val encrypted = tokenVault.encryptForStorage(newToken)
+            val key = tokenKeyFor(provider)
             context.dataStore.edit { prefs ->
                 if (encrypted != null) {
-                    prefs[SUPABASE_TOKEN_KEY] = encrypted
+                    prefs[key] = encrypted
                 } else {
-                    prefs.remove(SUPABASE_TOKEN_KEY)
+                    prefs.remove(key)
                 }
-                prefs[MUST_CHANGE_PASSWORD_KEY] = false
+                if (parseProvider(prefs[CLOUD_PROVIDER_KEY]) == provider) {
+                    prefs[MUST_CHANGE_PASSWORD_KEY] = false
+                }
             }
         }
         supabaseLogService.setNetworkAvailabilityProvider {
             isInternetAvailable()
         }
-        supabaseLogService.setSessionExpiredListener {
+        supabaseLogService.setScopedSessionExpiredListener { expiredProvider ->
             context.dataStore.edit { prefs ->
-                prefs.remove(USER_ID_KEY)
-                prefs.remove(USERNAME_KEY)
-                prefs.remove(MUST_CHANGE_PASSWORD_KEY)
-                prefs.remove(SUPABASE_TOKEN_KEY)
-                prefs.remove(SUPABASE_USER_ID_KEY)
-                prefs.remove(SUPABASE_USERNAME_KEY)
-                prefs.remove(LOCAL_USER_ID_KEY)
-                prefs.remove(LOCAL_USERNAME_KEY)
+                prefs.remove(tokenKeyFor(expiredProvider))
+                prefs.remove(userIdKeyFor(expiredProvider))
+                prefs.remove(usernameKeyFor(expiredProvider))
+                val activeMode = parseMode(prefs[DATABASE_MODE_KEY])
+                val activeProvider = parseProvider(prefs[CLOUD_PROVIDER_KEY])
+                if (activeMode == DatabaseMode.SUPABASE && activeProvider == expiredProvider) {
+                    prefs.remove(USER_ID_KEY)
+                    prefs.remove(USERNAME_KEY)
+                    prefs.remove(MUST_CHANGE_PASSWORD_KEY)
+                }
             }
         }
     }
@@ -125,11 +183,107 @@ class UserManager(
         }
     }
 
+    private fun parseProvider(providerStr: String?): CloudProvider =
+        CloudProvider.fromKey(providerStr)
+
+    val cloudProvider: Flow<CloudProvider> = context.dataStore.data.map { prefs ->
+        parseProvider(prefs[CLOUD_PROVIDER_KEY])
+    }
+
+    val cloudProviderOverrides: Flow<Map<CloudProvider, CloudProviderConfig>> =
+        context.dataStore.data.map { prefs ->
+            CloudProvider.entries.associateWith { provider ->
+                CloudProviderConfig(
+                    provider = provider,
+                    url = prefs[urlOverrideKeyFor(provider)].orEmpty(),
+                    anonKey = prefs[anonKeyOverrideKeyFor(provider)].orEmpty()
+                )
+            }
+        }
+
+    val cloudProviderConfigs: Flow<Map<CloudProvider, CloudProviderConfig>> =
+        cloudProviderOverrides.map { overrideMap ->
+            CloudProvider.entries.associateWith { provider ->
+                val custom = overrideMap[provider]
+                val defaults = SupabaseManager.getBuildConfigDefault(provider)
+                CloudProviderConfig(
+                    provider = provider,
+                    url = custom?.normalizedUrl?.takeIf { it.isNotBlank() } ?: defaults.normalizedUrl,
+                    anonKey = custom?.normalizedAnonKey?.takeIf { it.isNotBlank() } ?: defaults.normalizedAnonKey
+                )
+            }
+        }
+
+    suspend fun syncCloudConfigToManager() {
+        val prefs = context.dataStore.data.first()
+        val activeProvider = parseProvider(prefs[CLOUD_PROVIDER_KEY])
+        CloudProvider.entries.forEach { provider ->
+            SupabaseManager.updateProviderOverride(
+                provider = provider,
+                url = prefs[urlOverrideKeyFor(provider)].orEmpty(),
+                anonKey = prefs[anonKeyOverrideKeyFor(provider)].orEmpty()
+            )
+        }
+        SupabaseManager.setActiveProvider(activeProvider)
+        supabaseLogService.setActiveProvider(activeProvider)
+    }
+
+    suspend fun setCloudProvider(provider: CloudProvider) {
+        val prefs = context.dataStore.data.first()
+        val previousProvider = parseProvider(prefs[CLOUD_PROVIDER_KEY])
+        val currentMode = parseMode(prefs[DATABASE_MODE_KEY])
+
+        SupabaseManager.setActiveProvider(provider)
+        supabaseLogService.setActiveProvider(provider)
+        if (previousProvider != provider) {
+            supabaseLogService.clearActiveInMemorySession()
+        }
+
+        context.dataStore.edit { editPrefs ->
+            editPrefs[CLOUD_PROVIDER_KEY] = provider.name
+            if (previousProvider != provider && currentMode == DatabaseMode.SUPABASE) {
+                // Reset active auth state cleanly when switching cloud backends while preserving
+                // each provider's isolated encrypted token under its own key.
+                editPrefs.remove(USER_ID_KEY)
+                editPrefs.remove(USERNAME_KEY)
+                editPrefs.remove(MUST_CHANGE_PASSWORD_KEY)
+            }
+        }
+    }
+
+    suspend fun saveCloudProviderConfig(
+        provider: CloudProvider,
+        url: String,
+        anonKey: String
+    ): Pair<Boolean, String?> {
+        val validationError = CloudProviderValidation.validateCustomOverride(url, anonKey)
+        if (validationError != null) {
+            return false to validationError
+        }
+        val cleanUrl = CloudProviderValidation.normalizeUrl(url)
+        val cleanKey = anonKey.trim()
+        context.dataStore.edit { prefs ->
+            val urlKey = urlOverrideKeyFor(provider)
+            val anonPrefKey = anonKeyOverrideKeyFor(provider)
+            if (cleanUrl.isBlank()) prefs.remove(urlKey) else prefs[urlKey] = cleanUrl
+            if (cleanKey.isBlank()) prefs.remove(anonPrefKey) else prefs[anonPrefKey] = cleanKey
+        }
+        SupabaseManager.updateProviderOverride(provider, cleanUrl, cleanKey)
+        if (provider == supabaseLogService.effectiveProvider()) {
+            supabaseLogService.clearActiveInMemorySession()
+            supabaseLogService.triggerRefresh()
+        }
+        return true to null
+    }
+
     val loggedInUserId: Flow<String?> = context.dataStore.data.map { prefs ->
         val sessionId = prefs[USER_ID_KEY]
         if (sessionId.isNullOrBlank()) return@map null
         when (parseMode(prefs[DATABASE_MODE_KEY])) {
-            DatabaseMode.SUPABASE -> prefs[SUPABASE_USER_ID_KEY] ?: sessionId
+            DatabaseMode.SUPABASE -> {
+                val activeProvider = parseProvider(prefs[CLOUD_PROVIDER_KEY])
+                prefs[userIdKeyFor(activeProvider)] ?: sessionId
+            }
             DatabaseMode.LOCAL -> prefs[LOCAL_USER_ID_KEY] ?: sessionId
         }
     }
@@ -138,7 +292,10 @@ class UserManager(
         val sessionId = prefs[USER_ID_KEY]
         if (sessionId.isNullOrBlank()) return@map null
         when (parseMode(prefs[DATABASE_MODE_KEY])) {
-            DatabaseMode.SUPABASE -> prefs[SUPABASE_USERNAME_KEY] ?: prefs[USERNAME_KEY]
+            DatabaseMode.SUPABASE -> {
+                val activeProvider = parseProvider(prefs[CLOUD_PROVIDER_KEY])
+                prefs[usernameKeyFor(activeProvider)] ?: prefs[USERNAME_KEY]
+            }
             DatabaseMode.LOCAL -> prefs[LOCAL_USERNAME_KEY] ?: prefs[USERNAME_KEY]
         }
     }
@@ -173,65 +330,15 @@ class UserManager(
         }
     }
 
-    private fun encryptTokenForStorage(rawToken: String): String? {
-        if (rawToken.isBlank()) return null
-        return try {
-            tokenCipher.encrypt(rawToken)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private suspend fun readDecryptedSupabaseToken(): String? {
-        val stored = context.dataStore.data.first()[SUPABASE_TOKEN_KEY]?.takeIf { it.isNotBlank() }
-            ?: return null
-        return when (val result = tokenCipher.decrypt(stored)) {
-            is TokenDecryptResult.Encrypted -> result.plaintext.takeIf { it.isNotBlank() }
-            is TokenDecryptResult.LegacyPlaintext -> {
-                val plaintext = result.plaintext.takeIf { it.isNotBlank() } ?: return null
-                // Seamlessly migrate legacy plaintext tokens to Android Keystore AES-GCM storage.
-                val reEncrypted = encryptTokenForStorage(plaintext)
-                if (reEncrypted != null) {
-                    try {
-                        context.dataStore.edit { prefs ->
-                            if (prefs[SUPABASE_TOKEN_KEY] == stored) {
-                                prefs[SUPABASE_TOKEN_KEY] = reEncrypted
-                            }
-                        }
-                    } catch (_: Exception) {
-                        // Keep returning the decrypted legacy token for this session.
-                    }
-                }
-                plaintext
-            }
-            is TokenDecryptResult.Failed -> {
-                try {
-                    context.dataStore.edit { prefs ->
-                        prefs.remove(SUPABASE_TOKEN_KEY)
-                    }
-                } catch (_: Exception) {
-                    // ignore
-                }
-                null
-            }
-        }
+    suspend fun getEffectiveSupabaseUserId(): String? {
+        val prefs = context.dataStore.data.first()
+        val provider = parseProvider(prefs[CLOUD_PROVIDER_KEY])
+        return prefs[userIdKeyFor(provider)] ?: prefs[USER_ID_KEY]
     }
 
     suspend fun getEffectiveLocalUserId(): String? {
         val prefs = context.dataStore.data.first()
-        val storedLocalId = prefs[LOCAL_USER_ID_KEY]
-        if (!storedLocalId.isNullOrBlank() && logDao.getUserById(storedLocalId) != null) {
-            return storedLocalId
-        }
-        return resolveLocalUserId(
-            preferredUsername = prefs[USERNAME_KEY],
-            fallbackUserId = prefs[USER_ID_KEY]
-        )
-    }
-
-    suspend fun getEffectiveSupabaseUserId(): String? {
-        val prefs = context.dataStore.data.first()
-        return prefs[SUPABASE_USER_ID_KEY] ?: prefs[USER_ID_KEY]
+        return prefs[LOCAL_USER_ID_KEY] ?: prefs[USER_ID_KEY]
     }
 
     suspend fun resolveLocalUserId(
@@ -300,10 +407,12 @@ class UserManager(
     suspend fun hasAnyLocalUsers(): Boolean = logDao.getUserCount() > 0
 
     suspend fun validateSessionOnStartup() {
+        syncCloudConfigToManager()
         val userId = loggedInUserId.first()
         if (userId.isNullOrBlank()) return
         if (databaseMode.first() != DatabaseMode.SUPABASE) return
-        if (!SupabaseManager.isConfigured()) return
+        val provider = cloudProvider.first()
+        if (!SupabaseManager.isConfigured(provider)) return
 
         if (!supabaseLogService.hasActiveSession()) {
             logout()
@@ -311,7 +420,7 @@ class UserManager(
         }
 
         if (!isInternetAvailable()) {
-            supabaseLogService.reportOffline("No internet connection. Cannot reach Supabase server.")
+            supabaseLogService.reportOffline("No internet connection. Cannot reach ${provider.shortLabel} server.")
             return
         }
 
@@ -331,10 +440,11 @@ class UserManager(
                 username = remoteUser.username,
                 mustChangePassword = remoteUser.mustChangePassword,
                 supabaseToken = currentToken,
-                mode = DatabaseMode.SUPABASE
+                mode = DatabaseMode.SUPABASE,
+                cloudProvider = provider
             )
         } else if (!supabaseLogService.hasActiveSession()) {
-            // Session was rejected by lb_me as expired/invalid; ensure local state is cleared.
+            // Session was rejected by lb_me as expired/invalid; ensure active provider state is cleared.
             logout()
         }
     }
@@ -378,12 +488,14 @@ class UserManager(
 
             val mode = databaseMode.first()
             if (mode == DatabaseMode.SUPABASE) {
-                if (!SupabaseManager.isConfigured()) {
+                syncCloudConfigToManager()
+                val provider = cloudProvider.first()
+                if (!SupabaseManager.isConfigured(provider)) {
                     return UserLoginOutcome.Failure(
-                        "Cloud sync is not configured in this build. Switch to Local SQLite."
+                        "${provider.label} is not configured. Configure its HTTPS endpoint and public anon key or switch to Local SQLite."
                     )
                 }
-                return when (val result = supabaseLogService.login(cleanUsername, passwordPlain)) {
+                return when (val result = supabaseLogService.login(cleanUsername, passwordPlain, provider = provider)) {
                     is SupabaseLoginResult.Success -> {
                         val remoteUser = result.user
                         val byId = logDao.getUserById(remoteUser.id)
@@ -397,13 +509,15 @@ class UserManager(
                         } else if (byName == null) {
                             logDao.insertUser(remoteUser)
                         }
+                        supabaseLogService.setActiveProvider(provider)
                         supabaseLogService.setSessionToken(result.sessionToken)
                         saveSession(
                             userId = remoteUser.id,
                             username = remoteUser.username,
                             mustChangePassword = remoteUser.mustChangePassword,
                             supabaseToken = result.sessionToken,
-                            mode = DatabaseMode.SUPABASE
+                            mode = DatabaseMode.SUPABASE,
+                            cloudProvider = provider
                         )
                         UserLoginOutcome.Success
                     }
@@ -451,19 +565,22 @@ class UserManager(
         passwordPlain: String,
         turnstileToken: String
     ): SupabaseSignupResult {
-        if (!SupabaseManager.isConfigured()) {
+        syncCloudConfigToManager()
+        val provider = cloudProvider.first()
+        if (!SupabaseManager.isConfigured(provider)) {
             return SupabaseSignupResult.Failure(
-                "Cloud sync is not configured in this build. Switch to Local SQLite."
+                "${provider.label} is not configured. Configure it or switch to Local SQLite."
             )
         }
         if (!isInternetAvailable()) {
-            return SupabaseSignupResult.Failure("No internet connection. Cannot reach Supabase server.")
+            return SupabaseSignupResult.Failure("No internet connection. Cannot reach ${provider.shortLabel} server.")
         }
         return supabaseLogService.signupWithTurnstile(
             email = email,
             username = username,
             passwordPlain = passwordPlain,
-            turnstileToken = turnstileToken
+            turnstileToken = turnstileToken,
+            provider = provider
         )
     }
 
@@ -471,30 +588,38 @@ class UserManager(
         email: String,
         code: String
     ): SupabaseVerifyEmailResult {
-        if (!SupabaseManager.isConfigured()) {
+        syncCloudConfigToManager()
+        val provider = cloudProvider.first()
+        if (!SupabaseManager.isConfigured(provider)) {
             return SupabaseVerifyEmailResult.Failure(
-                "Cloud sync is not configured in this build. Switch to Local SQLite."
+                "${provider.label} is not configured. Configure it or switch to Local SQLite."
             )
         }
         if (!isInternetAvailable()) {
-            return SupabaseVerifyEmailResult.Failure("No internet connection. Cannot reach Supabase server.")
+            return SupabaseVerifyEmailResult.Failure("No internet connection. Cannot reach ${provider.shortLabel} server.")
         }
-        return supabaseLogService.verifyEmailOtp(email = email, code = code)
+        return supabaseLogService.verifyEmailOtp(email = email, code = code, provider = provider)
     }
 
     suspend fun resendSupabaseOtp(
         email: String,
         turnstileToken: String
     ): SupabaseResendOtpResult {
-        if (!SupabaseManager.isConfigured()) {
+        syncCloudConfigToManager()
+        val provider = cloudProvider.first()
+        if (!SupabaseManager.isConfigured(provider)) {
             return SupabaseResendOtpResult.Failure(
-                "Cloud sync is not configured in this build. Switch to Local SQLite."
+                "${provider.label} is not configured. Configure it or switch to Local SQLite."
             )
         }
         if (!isInternetAvailable()) {
-            return SupabaseResendOtpResult.Failure("No internet connection. Cannot reach Supabase server.")
+            return SupabaseResendOtpResult.Failure("No internet connection. Cannot reach ${provider.shortLabel} server.")
         }
-        return supabaseLogService.resendVerificationOtp(email = email, turnstileToken = turnstileToken)
+        return supabaseLogService.resendVerificationOtp(
+            email = email,
+            turnstileToken = turnstileToken,
+            provider = provider
+        )
     }
 
     suspend fun register(username: String, passwordPlain: String): Pair<Boolean, String?> {
@@ -595,8 +720,9 @@ class UserManager(
 
         val mode = databaseMode.first()
         if (mode == DatabaseMode.SUPABASE) {
-            if (!SupabaseManager.isConfigured()) {
-                return Pair(false, "Supabase is not configured.")
+            val provider = cloudProvider.first()
+            if (!SupabaseManager.isConfigured(provider)) {
+                return Pair(false, "${provider.label} is not configured.")
             }
             val (_, err) = supabaseLogService.createUserByAdmin(
                 newUsername.trim(),
@@ -625,7 +751,8 @@ class UserManager(
 
     suspend fun fetchUsersForAdmin(actorUserId: String): List<User> {
         if (!isAdminUser(actorUserId)) return emptyList()
-        return if (databaseMode.first() == DatabaseMode.SUPABASE && SupabaseManager.isConfigured()) {
+        val provider = cloudProvider.first()
+        return if (databaseMode.first() == DatabaseMode.SUPABASE && SupabaseManager.isConfigured(provider)) {
             supabaseLogService.fetchUsers()
         } else {
             logDao.getAllUsers().first()
@@ -641,8 +768,9 @@ class UserManager(
         val localUser = logDao.getUserById(userId)
 
         if (mode == DatabaseMode.SUPABASE) {
-            if (!SupabaseManager.isConfigured()) {
-                return Pair(false, "Supabase is not configured.")
+            val provider = cloudProvider.first()
+            if (!SupabaseManager.isConfigured(provider)) {
+                return Pair(false, "${provider.label} is not configured.")
             }
             if (newPassword.length < 6 || newPassword.length > 128) {
                 return Pair(false, "New password must be between 6 and 128 characters.")
@@ -658,8 +786,11 @@ class UserManager(
                     )
                 )
             }
+            val rotatedToken = result.newToken?.takeIf { it.isNotBlank() }
+            if (rotatedToken != null) {
+                tokenVault.saveToken(provider, rotatedToken)
+            }
             context.dataStore.edit { prefs ->
-                result.newToken?.takeIf { it.isNotBlank() }?.let { prefs[SUPABASE_TOKEN_KEY] = it }
                 prefs[MUST_CHANGE_PASSWORD_KEY] = false
             }
             return Pair(true, null)
@@ -684,21 +815,24 @@ class UserManager(
         username: String,
         mustChangePassword: Boolean,
         supabaseToken: String? = null,
-        mode: DatabaseMode = DatabaseMode.LOCAL
+        mode: DatabaseMode = DatabaseMode.LOCAL,
+        cloudProvider: CloudProvider = CloudProvider.DEFAULT
     ) {
         context.dataStore.edit { prefs ->
             prefs[USER_ID_KEY] = userId
             prefs[USERNAME_KEY] = username
             prefs[MUST_CHANGE_PASSWORD_KEY] = mustChangePassword
             if (mode == DatabaseMode.SUPABASE || !supabaseToken.isNullOrBlank()) {
-                prefs[SUPABASE_USER_ID_KEY] = userId
-                prefs[SUPABASE_USERNAME_KEY] = username
+                prefs[CLOUD_PROVIDER_KEY] = cloudProvider.name
+                prefs[userIdKeyFor(cloudProvider)] = userId
+                prefs[usernameKeyFor(cloudProvider)] = username
                 if (!supabaseToken.isNullOrBlank()) {
-                    val encrypted = encryptTokenForStorage(supabaseToken)
+                    val encrypted = tokenVault.encryptForStorage(supabaseToken)
+                    val targetTokenKey = tokenKeyFor(cloudProvider)
                     if (encrypted != null) {
-                        prefs[SUPABASE_TOKEN_KEY] = encrypted
+                        prefs[targetTokenKey] = encrypted
                     } else {
-                        prefs.remove(SUPABASE_TOKEN_KEY)
+                        prefs.remove(targetTokenKey)
                     }
                 }
             } else {
@@ -721,13 +855,14 @@ class UserManager(
         }
         val mode = databaseMode.first()
         if (mode == DatabaseMode.SUPABASE) {
-            if (!SupabaseManager.isConfigured()) {
-                return Pair(false, "Cloud sync is not configured in this build.")
+            val provider = cloudProvider.first()
+            if (!SupabaseManager.isConfigured(provider)) {
+                return Pair(false, "${provider.label} is not configured.")
             }
             if (!isInternetAvailable()) {
-                return Pair(false, "No internet connection. Cannot reach Supabase server.")
+                return Pair(false, "No internet connection. Cannot reach ${provider.shortLabel} server.")
             }
-            val result = supabaseLogService.deleteAccount(currentPassword)
+            val result = supabaseLogService.deleteAccount(currentPassword, provider = provider)
             if (!result.success) {
                 return Pair(false, result.errorMessage ?: "Failed to delete cloud account.")
             }
@@ -744,7 +879,11 @@ class UserManager(
                     paths.forEach { FileUtils.deleteInternalFile(filesDir, it) }
                 }
             }
-            clearUserSessionPrefs(clearLocalApiTokensForUserId = null)
+            clearUserSessionPrefs(
+                clearLocalApiTokensForUserId = null,
+                cloudProviderToClear = provider,
+                clearLocalSessionKeys = false
+            )
             return Pair(true, null)
         }
 
@@ -761,20 +900,34 @@ class UserManager(
         if (filesDir != null) {
             attachmentPaths.forEach { FileUtils.deleteInternalFile(filesDir, it) }
         }
-        clearUserSessionPrefs(clearLocalApiTokensForUserId = userId)
+        clearUserSessionPrefs(
+            clearLocalApiTokensForUserId = userId,
+            cloudProviderToClear = null,
+            clearLocalSessionKeys = true
+        )
         return Pair(true, null)
     }
 
-    private suspend fun clearUserSessionPrefs(clearLocalApiTokensForUserId: String? = null) {
+    private suspend fun clearUserSessionPrefs(
+        clearLocalApiTokensForUserId: String? = null,
+        cloudProviderToClear: CloudProvider? = null,
+        clearLocalSessionKeys: Boolean = false
+    ) {
         context.dataStore.edit { prefs ->
             prefs.remove(USER_ID_KEY)
             prefs.remove(USERNAME_KEY)
             prefs.remove(MUST_CHANGE_PASSWORD_KEY)
-            prefs.remove(SUPABASE_TOKEN_KEY)
-            prefs.remove(SUPABASE_USER_ID_KEY)
-            prefs.remove(SUPABASE_USERNAME_KEY)
-            prefs.remove(LOCAL_USER_ID_KEY)
-            prefs.remove(LOCAL_USERNAME_KEY)
+            if (cloudProviderToClear != null) {
+                // Only remove the active provider's isolated token & identity keys;
+                // never leak or wipe another provider's encrypted session.
+                prefs.remove(tokenKeyFor(cloudProviderToClear))
+                prefs.remove(userIdKeyFor(cloudProviderToClear))
+                prefs.remove(usernameKeyFor(cloudProviderToClear))
+            }
+            if (clearLocalSessionKeys) {
+                prefs.remove(LOCAL_USER_ID_KEY)
+                prefs.remove(LOCAL_USERNAME_KEY)
+            }
             if (!clearLocalApiTokensForUserId.isNullOrBlank()) {
                 val current = try {
                     prefs[LOCAL_API_TOKENS_KEY]?.let { tokenJson.decodeFromString<List<LocalApiToken>>(it) } ?: emptyList()
@@ -789,8 +942,21 @@ class UserManager(
     }
 
     suspend fun logout() {
-        supabaseLogService.logout()
-        clearUserSessionPrefs()
+        val mode = databaseMode.first()
+        val activeProvider = cloudProvider.first()
+        if (mode == DatabaseMode.SUPABASE) {
+            supabaseLogService.logout(provider = activeProvider)
+            clearUserSessionPrefs(
+                cloudProviderToClear = activeProvider,
+                clearLocalSessionKeys = false
+            )
+        } else {
+            supabaseLogService.clearActiveInMemorySession()
+            clearUserSessionPrefs(
+                cloudProviderToClear = null,
+                clearLocalSessionKeys = true
+            )
+        }
     }
 
     private fun hashApiToken(raw: String): String {

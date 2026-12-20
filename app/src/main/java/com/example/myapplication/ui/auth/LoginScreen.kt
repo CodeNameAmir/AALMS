@@ -94,10 +94,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.filled.Settings
 import com.example.myapplication.R
+import com.example.myapplication.data.model.CloudAuthPolicy
+import com.example.myapplication.data.model.CloudProvider
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.supabase.SupabaseManager
 import com.example.myapplication.service.LogServerService
+import com.example.myapplication.ui.components.CloudProviderConfigDialog
 import com.example.myapplication.ui.components.PrivacyPolicyDialog
 import com.example.myapplication.ui.logs.restartServer
 import com.example.myapplication.ui.logs.startServer
@@ -120,10 +124,14 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var showPrivacyDialog by rememberSaveable { mutableStateOf(false) }
+    var showProviderConfigDialog by rememberSaveable { mutableStateOf(false) }
     var addressCopied by remember { mutableStateOf(false) }
     val isDarkTheme = true
 
     val currentDbMode by viewModel.databaseMode.collectAsStateWithLifecycle()
+    val cloudProvider by viewModel.cloudProvider.collectAsStateWithLifecycle()
+    val cloudProviderOverrides by viewModel.cloudProviderOverrides.collectAsStateWithLifecycle()
+    val cloudProviderConfigs by viewModel.cloudProviderConfigs.collectAsStateWithLifecycle()
     val authStep by viewModel.authStep.collectAsStateWithLifecycle()
     val pendingVerificationEmail by viewModel.pendingVerificationEmail.collectAsStateWithLifecycle()
     val loginPrefillIdentifier by viewModel.loginPrefillIdentifier.collectAsStateWithLifecycle()
@@ -144,7 +152,8 @@ fun LoginScreen(
     val serverError by LogServerService.serverErrorFlow.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
-    val supabaseConfigured = remember { SupabaseManager.isConfigured() }
+    val activeCloudConfig = cloudProviderConfigs[cloudProvider] ?: SupabaseManager.getProviderConfig(cloudProvider)
+    val activeCloudConfigured = activeCloudConfig.isConfigured()
     val displayedHost = remember(isServerRunning, activeServerPort, activeServerHost) {
         LogServerService.getDisplayHost(activeServerHost)
     }
@@ -190,13 +199,31 @@ fun LoginScreen(
 
     val focusManager = LocalFocusManager.current
     val isLocal = currentDbMode == DatabaseMode.LOCAL
-    val canSignUp = isLocal || supabaseConfigured
+    val allowPublicSignUp = isLocal || CloudAuthPolicy.canShowSignUp(cloudProvider)
+    val allowOtpFlow = !isLocal && CloudAuthPolicy.canShowOtpVerification(cloudProvider) && activeCloudConfigured
+    val canSignUp = isLocal || (allowPublicSignUp && activeCloudConfigured)
+    val effectiveAuthStep = when {
+        !isLocal && !CloudAuthPolicy.canShowSignUp(cloudProvider) && authStep == AuthScreenStep.SIGN_UP -> AuthScreenStep.SIGN_IN
+        !isLocal && !CloudAuthPolicy.canShowOtpVerification(cloudProvider) && authStep == AuthScreenStep.VERIFY_EMAIL -> AuthScreenStep.SIGN_IN
+        else -> authStep
+    }
     val isSignInSubmitEnabled = identifier.trim().isNotEmpty() && password.isNotEmpty() && !loading
 
     fun submitSignIn() {
         if (!isSignInSubmitEnabled) return
         focusManager.clearFocus()
         viewModel.login(identifier, password, onLoginSuccess)
+    }
+
+    if (showProviderConfigDialog) {
+        CloudProviderConfigDialog(
+            provider = cloudProvider,
+            currentOverride = cloudProviderOverrides[cloudProvider],
+            onDismiss = { showProviderConfigDialog = false },
+            onSave = { url, anonKey, onDone ->
+                viewModel.saveCloudProviderConfig(cloudProvider, url, anonKey, onDone)
+            }
+        )
     }
 
     MyApplicationTheme(darkTheme = isDarkTheme, accent = accent) {
@@ -415,21 +442,21 @@ fun LoginScreen(
                         Column(
                             modifier = Modifier.padding(24.dp)
                         ) {
-                            val headerTitle = when (authStep) {
+                            val headerTitle = when (effectiveAuthStep) {
                                 AuthScreenStep.SIGN_IN -> "Sign in to Logbook"
                                 AuthScreenStep.SIGN_UP -> "Create Account"
                                 AuthScreenStep.VERIFY_EMAIL -> "Verify Email"
                             }
-                            val headerSubtitle = when (authStep) {
+                            val headerSubtitle = when (effectiveAuthStep) {
                                 AuthScreenStep.SIGN_IN -> if (isLocal) {
                                     "Access your offline SQLite log workspace."
                                 } else {
-                                    "Access your private Supabase-backed log workspace."
+                                    "Access your private ${cloudProvider.label} log workspace."
                                 }
                                 AuthScreenStep.SIGN_UP -> if (isLocal) {
                                     "Create an offline local SQLite workspace account."
                                 } else {
-                                    "Sign up with email verification for your cloud workspace."
+                                    "Sign up with email verification for your ${cloudProvider.shortLabel} workspace."
                                 }
                                 AuthScreenStep.VERIFY_EMAIL ->
                                     "Enter the 6-digit verification code sent to your email."
@@ -469,7 +496,7 @@ fun LoginScreen(
 
                             Spacer(modifier = Modifier.height(20.dp))
 
-                            if (authStep != AuthScreenStep.VERIFY_EMAIL) {
+                            if (effectiveAuthStep != AuthScreenStep.VERIFY_EMAIL) {
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp),
@@ -482,27 +509,94 @@ fun LoginScreen(
                                             .padding(4.dp),
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        val isSupabaseSelected = currentDbMode == DatabaseMode.SUPABASE
                                         DbSelectorTab(
-                                            label = "Supabase Postgres",
-                                            selected = isSupabaseSelected,
-                                            onClick = { viewModel.setDatabaseMode(DatabaseMode.SUPABASE) },
+                                            label = "Local",
+                                            selected = isLocal,
+                                            onClick = { viewModel.selectAuthMode(DatabaseMode.LOCAL) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("mode_local_button")
+                                        )
+                                        DbSelectorTab(
+                                            label = CloudProvider.SUPABASE.shortLabel,
+                                            selected = !isLocal && cloudProvider == CloudProvider.SUPABASE,
+                                            onClick = {
+                                                viewModel.selectAuthMode(
+                                                    DatabaseMode.SUPABASE,
+                                                    CloudProvider.SUPABASE
+                                                )
+                                            },
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .testTag("mode_supabase_button")
                                         )
                                         DbSelectorTab(
-                                            label = "Local SQLite",
-                                            selected = isLocal,
-                                            onClick = { viewModel.setDatabaseMode(DatabaseMode.LOCAL) },
+                                            label = CloudProvider.ARIANET.shortLabel,
+                                            selected = !isLocal && cloudProvider == CloudProvider.ARIANET,
+                                            onClick = {
+                                                viewModel.selectAuthMode(
+                                                    DatabaseMode.SUPABASE,
+                                                    CloudProvider.ARIANET
+                                                )
+                                            },
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .testTag("mode_local_button")
+                                                .testTag("mode_arianet_button")
                                         )
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(16.dp))
+                                if (!isLocal) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (activeCloudConfigured) {
+                                                "${cloudProvider.shortLabel} endpoint ready"
+                                            } else {
+                                                "${cloudProvider.shortLabel} endpoint not configured"
+                                            },
+                                            fontFamily = SpaceMonoFontFamily,
+                                            fontSize = 10.5.sp,
+                                            color = if (activeCloudConfigured) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            } else {
+                                                MaterialTheme.colorScheme.error
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            onClick = { showProviderConfigDialog = true },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .testTag("configure_cloud_provider_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Settings,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Configure",
+                                                fontFamily = GeistFontFamily,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
                             }
 
                             AuthBanners(
@@ -510,8 +604,8 @@ fun LoginScreen(
                                 infoMessage = infoMessage,
                                 successMessage = successMessage,
                                 isDarkTheme = isDarkTheme,
-                                showVerifyEmailAction = authStep == AuthScreenStep.SIGN_IN &&
-                                    !isLocal &&
+                                showVerifyEmailAction = effectiveAuthStep == AuthScreenStep.SIGN_IN &&
+                                    allowOtpFlow &&
                                     emailNotVerifiedBanner,
                                 onVerifyEmailClick = {
                                     val prefill = unverifiedEmailHint.ifBlank {
@@ -522,7 +616,7 @@ fun LoginScreen(
                             )
 
                             AnimatedContent(
-                                targetState = authStep,
+                                targetState = effectiveAuthStep,
                                 transitionSpec = { fadeIn() togetherWith fadeOut() },
                                 label = "auth_step_transition"
                             ) { step ->
@@ -673,9 +767,9 @@ fun LoginScreen(
                                                         )
                                                     }
                                                 }
-                                            } else {
+                                            } else if (!isLocal && !activeCloudConfigured) {
                                                 Text(
-                                                    text = "Supabase Postgres is not configured (set SUPABASE_KEY in Secrets).",
+                                                    text = "${cloudProvider.label} is not configured. Tap Configure above to set the endpoint URL and public anon key.",
                                                     fontFamily = GeistFontFamily,
                                                     fontSize = 12.sp,
                                                     lineHeight = 18.sp,
@@ -688,7 +782,7 @@ fun LoginScreen(
                                                 )
                                             }
 
-                                            if (!isLocal && supabaseConfigured) {
+                                            if (allowOtpFlow) {
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     horizontalArrangement = Arrangement.Center
@@ -740,7 +834,8 @@ fun LoginScreen(
                                                 }
                                             },
                                             onTurnstileError = { /* Error is rendered inside TurnstileWidget */ },
-                                            onSwitchToSignIn = { viewModel.navigateToSignIn() }
+                                            onSwitchToSignIn = { viewModel.navigateToSignIn() },
+                                            cloudProvider = cloudProvider
                                         )
                                     }
 
@@ -771,7 +866,8 @@ fun LoginScreen(
                                                 viewModel.resendVerificationOtp(mail, token, onCompleted)
                                             },
                                             onTurnstileError = { /* Error is rendered inside TurnstileWidget */ },
-                                            onBackToSignIn = { viewModel.navigateToSignIn() }
+                                            onBackToSignIn = { viewModel.navigateToSignIn() },
+                                            cloudProvider = cloudProvider
                                         )
                                     }
                                 }

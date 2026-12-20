@@ -260,7 +260,8 @@
 
     .db-tabs {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 3px;
       background: var(--surface-2);
       border: 1px solid var(--border);
       border-radius: 9px;
@@ -450,9 +451,10 @@
       </div>
       <p class="subtitle" id="cardSubtitle" data-i18n="subtitle">Access your private Supabase-backed log workspace.</p>
 
-      <div class="db-tabs">
-        <button type="button" class="db-tab active" id="tabPg" onclick="setDbType('postgres')" data-i18n="dbPostgres">Supabase Postgres</button>
-        <button type="button" class="db-tab" id="tabLocal" onclick="setDbType('local')" data-i18n="dbLocal">Local SQLite</button>
+      <div class="db-tabs" role="tablist" aria-label="Storage backend">
+        <button type="button" class="db-tab" id="tabLocal" role="tab" onclick="setMode('local')" data-i18n="dbLocal">Local</button>
+        <button type="button" class="db-tab active" id="tabSupabase" role="tab" onclick="setMode('supabase')" data-i18n="dbSupabase">Supabase</button>
+        <button type="button" class="db-tab" id="tabArianet" role="tab" onclick="setMode('arianet')" data-i18n="dbArianet">Arianet</button>
       </div>
 
       <div class="error-box" id="errBox"></div>
@@ -531,8 +533,8 @@
         accountCreated: 'Account created and signed in.',
         passwordHint: 'Use at least 6 characters',
         passwordTooShort: 'Password must be between 6 and 128 characters.',
-        pgSignupInAppOnly: 'To create a Supabase account or verify your email, please sign up inside the Android app.',
-        pgNotConfigured: 'Supabase Postgres is not configured (set SUPABASE_KEY in Secrets).',
+        pgSignupInAppOnly: 'To create a {provider} account or verify your email, please sign up inside the Android app.',
+        pgNotConfigured: '{provider} is not configured yet.',
         needAccount: "Don't have an account?",
         haveAccount: 'Already have an account?',
         signupLink: 'Sign Up',
@@ -545,8 +547,9 @@
         langToggle: 'فارسی',
         light: 'Light',
         dark: 'Dark',
-        dbPostgres: 'Supabase Postgres',
-        dbLocal: 'Local SQLite'
+        dbLocal: 'Local',
+        dbSupabase: 'Supabase',
+        dbArianet: 'Arianet'
       },
       fa: {
         brand: 'دفترچه لاگ',
@@ -565,8 +568,8 @@
         accountCreated: 'حساب ساخته شد و با موفقیت وارد شدید.',
         passwordHint: 'حداقل ۶ کاراکتر وارد کنید',
         passwordTooShort: 'رمز عبور باید بین ۶ تا ۱۲۸ کاراکتر باشد.',
-        pgSignupInAppOnly: 'برای ثبت‌نام حساب Supabase یا تایید ایمیل، باید از داخل برنامه اندروید اقدام کنید.',
-        pgNotConfigured: 'اتصال Supabase تنظیم نشده است (مقدار SUPABASE_KEY را بررسی کنید).',
+        pgSignupInAppOnly: 'برای ثبت‌نام حساب {provider} یا تایید ایمیل، باید از داخل برنامه اندروید اقدام کنید.',
+        pgNotConfigured: 'سرویس {provider} هنوز تنظیم نشده است.',
         needAccount: 'حساب کاربری ندارید؟',
         haveAccount: 'قبلاً حساب ساخته‌اید؟',
         signupLink: 'ثبت‌نام',
@@ -579,8 +582,9 @@
         langToggle: 'English',
         light: 'روشن',
         dark: 'تیره',
-        dbPostgres: 'دیتابیس Supabase',
-        dbLocal: 'دیتابیس لوکال (SQLite)'
+        dbLocal: 'لوکال',
+        dbSupabase: 'Supabase',
+        dbArianet: 'Arianet'
       }
     };
 
@@ -603,31 +607,57 @@
 
     let lang = localStorage.getItem('lb_lang') || 'en';
     let theme = localStorage.getItem('lb_theme') || localStorage.getItem('theme') || 'dark';
-    let dbType = localStorage.getItem('lb_db_type') || 'postgres';
+    const storedDbType = localStorage.getItem('lb_db_type');
+    let selectedMode = localStorage.getItem('lb_auth_mode')
+      || (storedDbType === 'local' ? 'local' : 'supabase');
+    if (!['local', 'supabase', 'arianet'].includes(selectedMode)) selectedMode = 'supabase';
     let authMode = 'signin';
-    let pgConnected = false;
+    let supabaseConfigured = false;
+    let arianetConfigured = false;
+
+    function getProviderLabel(mode) {
+      return mode === 'arianet' ? 'Arianet (Iran)' : 'Supabase (Global)';
+    }
+
+    function isSelectedCloudConfigured() {
+      if (selectedMode === 'arianet') return arianetConfigured;
+      if (selectedMode === 'supabase') return supabaseConfigured;
+      return true;
+    }
 
     function canRegisterInCurrentMode() {
-      return dbType === 'local';
+      return selectedMode === 'local';
     }
 
     function updateAuthUI() {
       const t = i18n[lang] || i18n.en;
-      const isLocal = dbType === 'local';
+      const isLocal = selectedMode === 'local';
+      const providerLabel = getProviderLabel(selectedMode);
       const canSignUp = canRegisterInCurrentMode();
       if (!canSignUp) authMode = 'signin';
+
+      document.getElementById('tabLocal').classList.toggle('active', selectedMode === 'local');
+      document.getElementById('tabSupabase').classList.toggle('active', selectedMode === 'supabase');
+      document.getElementById('tabArianet').classList.toggle('active', selectedMode === 'arianet');
+      document.getElementById('tabLocal').setAttribute('aria-selected', selectedMode === 'local' ? 'true' : 'false');
+      document.getElementById('tabSupabase').setAttribute('aria-selected', selectedMode === 'supabase' ? 'true' : 'false');
+      document.getElementById('tabArianet').setAttribute('aria-selected', selectedMode === 'arianet' ? 'true' : 'false');
 
       document.getElementById('cardTitle').textContent = authMode === 'signup' ? t.titleSignUp : t.title;
       document.getElementById('cardSubtitle').textContent = isLocal
         ? (authMode === 'signup' ? t.subtitleLocalSignUp : t.subtitleLocal)
-        : t.subtitle;
+        : (lang === 'fa' ? t.subtitle : `Access your private ${providerLabel} log workspace.`);
       document.getElementById('usernameLabel').textContent = isLocal ? t.username : t.usernameOrEmail;
 
       document.getElementById('localAuthSwitch').style.display = canSignUp ? 'block' : 'none';
       const noteEl = document.getElementById('cloudNote');
       if (!isLocal) {
         noteEl.style.display = 'block';
-        noteEl.textContent = pgConnected ? t.pgSignupInAppOnly : t.pgNotConfigured;
+        if (!isSelectedCloudConfigured()) {
+          noteEl.textContent = t.pgNotConfigured.replace('{provider}', providerLabel);
+        } else {
+          noteEl.textContent = t.pgSignupInAppOnly.replace('{provider}', providerLabel);
+        }
       } else {
         noteEl.style.display = 'none';
       }
@@ -688,11 +718,10 @@
       if (e.key === 'Escape') closePrivacyModal();
     });
 
-    function setDbType(type) {
-      dbType = type;
-      localStorage.setItem('lb_db_type', type);
-      document.getElementById('tabPg').classList.toggle('active', type === 'postgres');
-      document.getElementById('tabLocal').classList.toggle('active', type === 'local');
+    function setMode(mode) {
+      selectedMode = ['local', 'supabase', 'arianet'].includes(mode) ? mode : 'supabase';
+      localStorage.setItem('lb_auth_mode', selectedMode);
+      localStorage.setItem('lb_db_type', selectedMode === 'local' ? 'local' : 'postgres');
       document.getElementById('errBox').classList.remove('show');
       document.getElementById('okBox').classList.remove('show');
       updateAuthUI();
@@ -702,9 +731,17 @@
       try {
         const res = await fetch('/api/config');
         const cfg = await res.json();
-        pgConnected = !!cfg.postgres_connected;
+        supabaseConfigured = typeof cfg.supabase_configured === 'boolean'
+          ? cfg.supabase_configured
+          : (!!cfg.postgres_connected && cfg.cloud_provider !== 'arianet');
+        arianetConfigured = typeof cfg.arianet_configured === 'boolean'
+          ? cfg.arianet_configured
+          : (!!cfg.postgres_connected && cfg.cloud_provider === 'arianet');
+        if (!localStorage.getItem('lb_auth_mode') && !localStorage.getItem('lb_db_type')) {
+          if (cfg.cloud_provider === 'arianet') selectedMode = 'arianet';
+        }
       } catch {}
-      setDbType(dbType);
+      setMode(selectedMode);
     }
 
     function applyPrefs() {
@@ -757,8 +794,11 @@
         const payload = {
           username: document.getElementById('username').value.trim(),
           password: document.getElementById('password').value,
-          db_type: dbType
+          db_type: selectedMode === 'local' ? 'local' : 'postgres'
         };
+        if (selectedMode !== 'local') {
+          payload.cloud_provider = selectedMode;
+        }
         if (authMode === 'signup' && (payload.password.length < 6 || payload.password.length > 128)) {
           throw new Error(t.passwordTooShort);
         }

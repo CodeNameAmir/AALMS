@@ -8,6 +8,7 @@ import com.example.myapplication.data.DayCount
 import com.example.myapplication.data.LogRepository
 import com.example.myapplication.data.TagCount
 import com.example.myapplication.data.UserManager
+import com.example.myapplication.data.model.CloudProvider
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.supabase.SupabaseConnectionStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -37,6 +38,10 @@ class StatsViewModel(
         viewModelScope, SharingStarted.Eagerly, DatabaseMode.LOCAL
     )
 
+    val cloudProvider: StateFlow<CloudProvider> = userManager.cloudProvider.stateIn(
+        viewModelScope, SharingStarted.Eagerly, CloudProvider.DEFAULT
+    )
+
     val supabaseError: StateFlow<String?> = combine(
         databaseMode,
         repository.supabaseError
@@ -48,18 +53,19 @@ class StatsViewModel(
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
     @Volatile
-    private var loadedSourceKey: Pair<String, DatabaseMode>? = null
+    private var loadedSourceKey: Triple<String, DatabaseMode, CloudProvider>? = null
 
     val statsUiState: StateFlow<StatsUiState> = combine(
         userManager.loggedInUserId,
-        userManager.databaseMode
-    ) { id, mode ->
-        if (id.isNullOrBlank()) null else (id to mode)
+        userManager.databaseMode,
+        userManager.cloudProvider
+    ) { id, mode, provider ->
+        if (id.isNullOrBlank()) null else Triple(id, mode, provider)
     }.flatMapLatest { sourceKey ->
         if (sourceKey == null) {
             flowOf(StatsUiState.Loading)
         } else {
-            val (id, _) = sourceKey
+            val id = sourceKey.first
             val combined = combine(
                 repository.getTotalLogCount(id),
                 repository.getLogCountsByTag(id),
@@ -89,7 +95,9 @@ class StatsViewModel(
             try {
                 if (databaseMode.value == DatabaseMode.SUPABASE) {
                     if (!repository.isInternetAvailable()) {
-                        repository.reportSupabaseOffline()
+                        repository.reportSupabaseOffline(
+                            "No internet connection. Cannot reach ${cloudProvider.value.shortLabel} server."
+                        )
                     } else {
                         repository.refreshSupabaseNow(uid, forceEmit = true)
                     }

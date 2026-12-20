@@ -103,6 +103,7 @@ fun LogListScreen(
 
     val context = LocalContext.current
     val databaseMode by viewModel.databaseMode.collectAsState()
+    val cloudProvider by viewModel.cloudProvider.collectAsState()
     val supabaseConnectionStatus by viewModel.supabaseConnectionStatus.collectAsState()
     val supabaseError by viewModel.supabaseError.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
@@ -347,6 +348,7 @@ fun LogListScreen(
                         selectedLogIds = if (allSelected) emptySet() else logs.map { it.log.id }.toSet()
                     },
                     databaseMode = databaseMode,
+                    cloudProviderLabel = cloudProvider.shortLabel,
                     supabaseConnectionStatus = supabaseConnectionStatus,
                     supabaseError = supabaseError,
                     onDatabaseBadgeClick = { showDbDialog = true },
@@ -392,7 +394,7 @@ fun LogListScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Supabase Connection Error",
+                                    text = "${cloudProvider.shortLabel} Connection Error",
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.onErrorContainer
@@ -468,7 +470,7 @@ fun LogListScreen(
                                     )
                                     Text(
                                         text = when {
-                                            isSupabaseOffline -> "Cannot load logs from Supabase"
+                                            isSupabaseOffline -> "Cannot load logs from ${cloudProvider.shortLabel}"
                                             hasActiveFilter -> "No matching logs"
                                             else -> "No logs yet"
                                         },
@@ -667,6 +669,7 @@ private fun ObsidianFeedHeader(
     onClearSelection: () -> Unit,
     onToggleSelectAll: () -> Unit,
     databaseMode: DatabaseMode,
+    cloudProviderLabel: String,
     supabaseConnectionStatus: SupabaseConnectionStatus,
     supabaseError: String?,
     onDatabaseBadgeClick: () -> Unit,
@@ -735,7 +738,7 @@ private fun ObsidianFeedHeader(
                             isCloudError -> MaterialTheme.colorScheme.error
                             else -> Color(0xFF10B981)
                         }
-                        val badgeText = if (isSupabase) "Supabase" else "Local"
+                        val badgeText = if (isSupabase) cloudProviderLabel else "Local"
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

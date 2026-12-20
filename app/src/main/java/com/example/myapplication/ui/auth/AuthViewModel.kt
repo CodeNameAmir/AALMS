@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.myapplication.data.DatabaseManager
 import com.example.myapplication.data.UserLoginOutcome
 import com.example.myapplication.data.UserManager
+import com.example.myapplication.data.model.CloudAuthPolicy
+import com.example.myapplication.data.model.CloudProvider
+import com.example.myapplication.data.model.CloudProviderConfig
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.supabase.SupabaseResendOtpResult
 import com.example.myapplication.data.supabase.SupabaseSignupResult
@@ -66,6 +69,15 @@ class AuthViewModel(
 
     val databaseMode: StateFlow<DatabaseMode> =
         userManager.databaseMode.stateIn(viewModelScope, SharingStarted.Eagerly, DatabaseMode.LOCAL)
+
+    val cloudProvider: StateFlow<CloudProvider> =
+        userManager.cloudProvider.stateIn(viewModelScope, SharingStarted.Eagerly, CloudProvider.DEFAULT)
+
+    val cloudProviderOverrides: StateFlow<Map<CloudProvider, CloudProviderConfig>> =
+        userManager.cloudProviderOverrides.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val cloudProviderConfigs: StateFlow<Map<CloudProvider, CloudProviderConfig>> =
+        userManager.cloudProviderConfigs.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     val serverPort: StateFlow<Int> =
         userManager.serverPort.stateIn(viewModelScope, SharingStarted.Eagerly, UserManager.DEFAULT_SERVER_PORT)
@@ -128,19 +140,48 @@ class AuthViewModel(
         }
     }
 
-    fun setDatabaseMode(mode: DatabaseMode) {
+    fun selectAuthMode(mode: DatabaseMode, provider: CloudProvider? = null) {
         viewModelScope.launch {
-            userManager.setDatabaseMode(mode)
             clearMessages()
             clearPendingAutoLogin()
-            if (mode == DatabaseMode.LOCAL && _authStep.value == AuthScreenStep.VERIFY_EMAIL) {
-                _authStep.value = AuthScreenStep.SIGN_IN
+            _emailNotVerifiedBanner.value = false
+            _unverifiedEmailHint.value = ""
+            _pendingVerificationEmail.value = ""
+            _loginPrefillIdentifier.value = ""
+            _authStep.value = AuthScreenStep.SIGN_IN
+
+            val targetProvider = provider ?: cloudProvider.value
+            if (provider != null && provider != cloudProvider.value) {
+                userManager.setCloudProvider(provider)
+            }
+            if (mode != databaseMode.value) {
+                userManager.setDatabaseMode(mode)
             }
             _error.value = if (mode == DatabaseMode.SUPABASE && !userManager.isInternetAvailable()) {
-                "No internet connection. Cannot reach Supabase server."
+                "No internet connection. Cannot reach ${targetProvider.shortLabel} server."
             } else {
                 null
             }
+        }
+    }
+
+    fun setDatabaseMode(mode: DatabaseMode) {
+        selectAuthMode(mode, null)
+    }
+
+    fun setCloudProvider(provider: CloudProvider) {
+        selectAuthMode(DatabaseMode.SUPABASE, provider)
+    }
+
+    fun saveCloudProviderConfig(
+        provider: CloudProvider,
+        url: String,
+        anonKey: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val (ok, err) = userManager.saveCloudProviderConfig(provider, url, anonKey)
+            onResult(ok, err)
         }
     }
 
@@ -208,7 +249,7 @@ class AuthViewModel(
             clearMessages()
             try {
                 if (databaseMode.value == DatabaseMode.SUPABASE && !userManager.isInternetAvailable()) {
-                    _error.value = "No internet connection. Cannot reach Supabase server."
+                    _error.value = "No internet connection. Cannot reach ${cloudProvider.value.shortLabel} server."
                     return@launch
                 }
                 when (val outcome = userManager.loginWithResult(username.trim(), passwordPlain)) {
@@ -243,7 +284,7 @@ class AuthViewModel(
             clearMessages()
             try {
                 if (databaseMode.value == DatabaseMode.SUPABASE && !userManager.isInternetAvailable()) {
-                    _error.value = "No internet connection. Cannot reach Supabase server."
+                    _error.value = "No internet connection. Cannot reach ${cloudProvider.value.shortLabel} server."
                     return@launch
                 }
                 val (success, msg) = userManager.register(username.trim(), passwordPlain)
@@ -276,8 +317,9 @@ class AuthViewModel(
             _loading.value = true
             clearMessages()
             try {
+                val provider = cloudProvider.value
                 if (!userManager.isInternetAvailable()) {
-                    _error.value = "No internet connection. Cannot reach Supabase server."
+                    _error.value = "No internet connection. Cannot reach ${provider.shortLabel} server."
                     return@launch
                 }
                 when (val result = userManager.signupSupabase(email, username, passwordPlain, turnstileToken)) {
@@ -315,8 +357,9 @@ class AuthViewModel(
             _loading.value = true
             clearMessages()
             try {
+                val provider = cloudProvider.value
                 if (!userManager.isInternetAvailable()) {
-                    _error.value = "No internet connection. Cannot reach Supabase server."
+                    _error.value = "No internet connection. Cannot reach ${provider.shortLabel} server."
                     return@launch
                 }
                 when (val result = userManager.verifySupabaseEmail(email, code)) {
@@ -372,8 +415,9 @@ class AuthViewModel(
             _resendingOtp.value = true
             clearMessages()
             try {
+                val provider = cloudProvider.value
                 if (!userManager.isInternetAvailable()) {
-                    _error.value = "No internet connection. Cannot reach Supabase server."
+                    _error.value = "No internet connection. Cannot reach ${provider.shortLabel} server."
                     return@launch
                 }
                 when (val result = userManager.resendSupabaseOtp(email, turnstileToken)) {

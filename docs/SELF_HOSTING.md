@@ -121,7 +121,7 @@ supabase functions deploy public-auth --no-verify-jwt
 
 Add these repository secrets under **Settings → Secrets and variables → Actions**:
 - Signing: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`
-- Cloud config (client-safe): `SUPABASE_URL`, `SUPABASE_KEY`, `TURNSTILE_SITE_KEY`
+- Cloud config (client-safe): `SUPABASE_URL`, `SUPABASE_ANON_KEY` (or legacy `SUPABASE_KEY`), `TURNSTILE_SITE_KEY`, `ARIANET_URL`, `ARIANET_ANON_KEY`
 
 ---
 
@@ -181,4 +181,31 @@ Revoked from `PUBLIC`, `anon`, and `authenticated`; called exclusively by `publi
 | `OTP_COOLDOWN` / `OTP_LOCKED` / `RATE_LIMITED` | Too many resend/verification/login attempts | Wait for cooldown or rate-limit window, or request a fresh OTP after cooldown ends. |
 | App stays in Local SQLite mode | `SUPABASE_KEY` missing or still starts with `your_` | Set your real publishable/anon key in `.env` and rebuild (`./gradlew :app:assembleDebug`). |
 | Embedded web server `403` on POST/PUT/DELETE | Cross-origin request or API token used on session-only route | Access via the exact `http://<device-ip>:<port>` origin shown in the app, and avoid using API tokens on `/api/change-password`, `/api/admin/*`, `/api/tokens`, `/api/database-mode`, `/api/sync`, or `/api/export`. |
-| Cleartext HTTP blocked in Android client | Non-HTTPS `SUPABASE_URL` | `SupabaseManager` / `SupabaseLogService` and `network_security_config.xml` require `https://` for Supabase; cleartext is allowed only for `localhost` / `127.0.0.1`. |
+| Cleartext HTTP blocked in Android client | Non-HTTPS `SUPABASE_URL` or `ARIANET_URL` | `SupabaseManager` / `SupabaseLogService` and `network_security_config.xml` require `https://` for cloud backends; cleartext is allowed only for `localhost` / `127.0.0.1`. |
+
+---
+
+## 7. Independent Cloud Profile: Arianet (Iran)
+
+In addition to **Supabase (Global)**, the app supports an independent PostgREST-compatible **Arianet (Iran)** backend profile with full feature parity (**Turnstile + Resend OTP + `public-auth` + `lb_*` RPCs**).
+
+1. **Initialize the backend on your Arianet project:**
+   - Run [`supabase/schema.sql`](../supabase/schema.sql) against your Arianet PostgreSQL database to install the locked-down tables and `lb_*` RPCs.
+   - Deploy [`supabase/functions/public-auth/index.ts`](../supabase/functions/public-auth/index.ts) with JWT verification disabled (`verify_jwt = false`) and configure server-only secrets (`TURNSTILE_SECRET_KEY`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `TURNSTILE_ALLOWED_HOSTNAMES="localhost"`).
+   - Optionally run [`supabase/create_admin_user.sql`](../supabase/create_admin_user.sql) with your own strong credentials to seed an initial verified account.
+2. **Configure public client-safe values:**
+   - Pass **`ARIANET_URL`** and **`ARIANET_ANON_KEY`** as **environment variables / GitHub Actions Secrets** (Google AI Studio environment secrets and `.github/workflows/release.yml` both inject them directly into `BuildConfig` without requiring a committed `.env` file):
+     ```bash
+     ARIANET_URL=https://<project-ref>.baas.arianet.app
+     ARIANET_ANON_KEY=your_arianet_anon_key
+     ```
+   - `app/build.gradle.kts` resolves them in order: `System.getenv(...)` → Gradle properties → `.env` → existing `local.properties` → `""`.
+   - You can also override them at runtime inside the app via **Arianet → Configure** on the sign-in screen (or **Select Database Source → Configure Endpoint**).
+   - Only paste the **public `anon` key**. `CloudProviderValidation` rejects `http://` endpoints, placeholder values, `sb_secret_` keys, and JWTs carrying `"role": "service_role"`.
+3. **Behavioral guarantees on Arianet:**
+   - Select **Local**, **Supabase**, or **Arianet** directly from the flat 3-way selector on the sign-in screen, database source dialog, or embedded web login.
+   - `TurnstileWidget` mounts normally on Arianet sign-up and OTP resend screens.
+   - Sign-up and resend OTP requests route to `{ARIANET_URL}/functions/v1/public-auth`, email OTP verification routes to `{ARIANET_URL}/rest/v1/rpc/lb_verify_email`, and all data RPCs route exclusively to `{ARIANET_URL}/rest/v1/rpc/lb_*` using Arianet's `anon` key.
+   - Post-OTP RAM-only auto-login (`PendingAutoLoginBuffer`) works identically to Supabase.
+   - Session tokens (`lbs_...`) are encrypted with Android Keystore AES-GCM under a separate `arianet_token` key and never mixed with Supabase's `supabase_token`.
+

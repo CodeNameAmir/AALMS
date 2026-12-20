@@ -10,6 +10,8 @@ import com.example.myapplication.data.LogRepository
 import com.example.myapplication.data.LogWithCategory
 import com.example.myapplication.data.UserManager
 import com.example.myapplication.data.model.Category
+import com.example.myapplication.data.model.CloudProvider
+import com.example.myapplication.data.model.CloudProviderConfig
 import com.example.myapplication.data.model.DatabaseMode
 import com.example.myapplication.data.model.LogAttachment
 import com.example.myapplication.data.model.LogEntry
@@ -61,7 +63,7 @@ class LogViewModel(
     val filterHasFile: StateFlow<Boolean> = _filterHasFile
 
     @Volatile
-    private var loadedSourceKey: Pair<String, DatabaseMode>? = null
+    private var loadedSourceKey: Triple<String, DatabaseMode, CloudProvider>? = null
 
     val allCategories: StateFlow<List<Category>> = _userId.flatMapLatest { id ->
         if (!id.isNullOrBlank()) repository.getAllCategories(id) else flowOf(emptyList())
@@ -84,6 +86,7 @@ class LogViewModel(
     val logsUiState: StateFlow<LogsUiState> = combine(
         userManager.loggedInUserId,
         userManager.databaseMode,
+        userManager.cloudProvider,
         _searchQuery,
         _selectedTagId,
         _selectedCategoryId,
@@ -92,18 +95,19 @@ class LogViewModel(
     ) { args: Array<Any?> ->
         val id = args[0] as? String
         val mode = args[1] as DatabaseMode
-        val query = args[2] as String
-        val tagId = args[3] as String
-        val categoryId = args[4] as String
-        val pinned = args[5] as Boolean
-        val hasFile = args[6] as Boolean
+        val provider = args[2] as CloudProvider
+        val query = args[3] as String
+        val tagId = args[4] as String
+        val categoryId = args[5] as String
+        val pinned = args[6] as Boolean
+        val hasFile = args[7] as Boolean
 
-        if (id.isNullOrBlank()) null else FilterData(id, mode, query, tagId, categoryId, pinned, hasFile)
+        if (id.isNullOrBlank()) null else FilterData(id, mode, provider, query, tagId, categoryId, pinned, hasFile)
     }.flatMapLatest { data ->
         if (data == null) {
             flowOf(LogsUiState.Loading)
         } else {
-            val sourceKey = data.userId to data.mode
+            val sourceKey = Triple(data.userId, data.mode, data.provider)
             val sourceFlow = repository.getFilteredLogsForMode(
                 mode = data.mode,
                 userId = data.userId,
@@ -131,6 +135,7 @@ class LogViewModel(
     private data class FilterData(
         val userId: String,
         val mode: DatabaseMode,
+        val provider: CloudProvider,
         val query: String,
         val tagId: String,
         val categoryId: String,
@@ -161,6 +166,16 @@ class LogViewModel(
     val databaseMode: StateFlow<DatabaseMode> = userManager.databaseMode.stateIn(
         viewModelScope, SharingStarted.Eagerly, DatabaseMode.LOCAL
     )
+
+    val cloudProvider: StateFlow<CloudProvider> = userManager.cloudProvider.stateIn(
+        viewModelScope, SharingStarted.Eagerly, CloudProvider.DEFAULT
+    )
+
+    val cloudProviderOverrides: StateFlow<Map<CloudProvider, CloudProviderConfig>> =
+        userManager.cloudProviderOverrides.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val cloudProviderConfigs: StateFlow<Map<CloudProvider, CloudProviderConfig>> =
+        userManager.cloudProviderConfigs.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     val serverPort: StateFlow<Int> = userManager.serverPort.stateIn(
         viewModelScope, SharingStarted.Eagerly, UserManager.DEFAULT_SERVER_PORT
@@ -309,7 +324,7 @@ class LogViewModel(
             try {
                 if (databaseMode.value == DatabaseMode.SUPABASE) {
                     if (!repository.isInternetAvailable()) {
-                        val msg = "No internet connection. Cannot reach Supabase server."
+                        val msg = "No internet connection. Cannot reach ${cloudProvider.value.shortLabel} server."
                         repository.reportSupabaseOffline(msg)
                         if (manual) showToast(msg, isError = true)
                     } else {
@@ -327,8 +342,37 @@ class LogViewModel(
         }
     }
 
+    fun switchCloudProvider(
+        provider: CloudProvider,
+        onResult: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            _databaseSwitchError.value = null
+            loadedSourceKey = null
+            userManager.setCloudProvider(provider)
+            withContext(Dispatchers.Main) {
+                onResult(true, null)
+            }
+        }
+    }
+
+    fun saveCloudProviderConfig(
+        provider: CloudProvider,
+        url: String,
+        anonKey: String,
+        onResult: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val (ok, err) = userManager.saveCloudProviderConfig(provider, url, anonKey)
+            withContext(Dispatchers.Main) {
+                onResult(ok, err)
+            }
+        }
+    }
+
     fun switchDatabaseMode(
         mode: DatabaseMode,
+        provider: CloudProvider? = null,
         onResult: (Boolean, String?) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
@@ -342,6 +386,11 @@ class LogViewModel(
             _isSwitchingDatabase.value = true
             _databaseSwitchError.value = null
             try {
+                val targetProvider = provider ?: cloudProvider.value
+                if (provider != null && provider != cloudProvider.value) {
+                    loadedSourceKey = null
+                    userManager.setCloudProvider(provider)
+                }
                 when (val status = repository.testSupabaseConnection()) {
                     is SupabaseConnectionStatus.Connected -> {
                         repository.switchDatabaseMode(DatabaseMode.SUPABASE)
@@ -361,7 +410,7 @@ class LogViewModel(
                         withContext(Dispatchers.Main) { onResult(false, status.message) }
                     }
                     else -> {
-                        val msg = "Cannot connect to Supabase right now."
+                        val msg = "Cannot connect to ${targetProvider.shortLabel} right now."
                         _databaseSwitchError.value = msg
                         withContext(Dispatchers.Main) { onResult(false, msg) }
                     }
@@ -375,10 +424,11 @@ class LogViewModel(
     fun syncLocalToSupabase(context: Context) {
         viewModelScope.launch {
             val userId = _userId.value ?: return@launch
+            val providerLabel = cloudProvider.value.shortLabel
             try {
                 val count = repository.syncLocalToSupabase(userId)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Uploaded $count logs to Supabase", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Uploaded $count logs to $providerLabel", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -391,10 +441,11 @@ class LogViewModel(
     fun syncSupabaseToLocal(context: Context) {
         viewModelScope.launch {
             val userId = _userId.value ?: return@launch
+            val providerLabel = cloudProvider.value.shortLabel
             try {
                 val count = repository.syncSupabaseToLocal(userId)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Downloaded $count logs from Supabase", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Downloaded $count logs from $providerLabel", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {

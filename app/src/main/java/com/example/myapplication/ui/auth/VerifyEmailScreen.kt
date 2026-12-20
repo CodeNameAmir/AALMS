@@ -48,6 +48,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.myapplication.data.model.CloudAuthPolicy
+import com.example.myapplication.data.model.CloudProvider
 import com.example.myapplication.ui.components.TurnstileWidget
 import com.example.myapplication.ui.theme.GeistFontFamily
 import com.example.myapplication.ui.theme.SpaceMonoFontFamily
@@ -64,7 +66,8 @@ fun VerifyEmailForm(
     onVerifyOtp: (email: String, code: String) -> Unit,
     onResendOtp: (email: String, turnstileToken: String, onCompleted: () -> Unit) -> Unit,
     onTurnstileError: (String) -> Unit,
-    onBackToSignIn: () -> Unit
+    onBackToSignIn: () -> Unit,
+    cloudProvider: CloudProvider = CloudProvider.SUPABASE
 ) {
     BackHandler(onBack = onBackToSignIn)
 
@@ -85,11 +88,14 @@ fun VerifyEmailForm(
     val isCodeValid = otpCode.length == 6 && otpCode.all { it.isDigit() }
     val isVerifyEnabled = !loading && !resendingOtp && isEmailValid && isCodeValid
 
-    val isResendEnabled = !loading &&
+    val canResend = CloudAuthPolicy.canResendOtp(cloudProvider)
+    val mountTurnstile = CloudAuthPolicy.shouldMountTurnstile(cloudProvider)
+    val isResendEnabled = canResend &&
+        !loading &&
         !resendingOtp &&
         resendCooldownSeconds == 0 &&
         isEmailValid &&
-        !resendTurnstileToken.isNullOrBlank()
+        (!mountTurnstile || !resendTurnstileToken.isNullOrBlank())
 
     fun submitVerification() {
         if (!isVerifyEnabled) return
@@ -218,16 +224,17 @@ fun VerifyEmailForm(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(modifier = Modifier.height(16.dp))
+        if (canResend) {
+            Spacer(modifier = Modifier.height(20.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(16.dp))
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -249,17 +256,19 @@ fun VerifyEmailForm(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                TurnstileWidget(
-                    resetTrigger = resendTurnstileResetTrigger,
-                    onToken = { token -> resendTurnstileToken = token },
-                    onExpired = { resendTurnstileToken = null },
-                    onError = { msg ->
-                        resendTurnstileToken = null
-                        onTurnstileError(msg)
-                    },
-                    isDarkTheme = isDarkTheme,
-                    modifier = Modifier.testTag("resend_turnstile_widget")
-                )
+                if (mountTurnstile) {
+                    TurnstileWidget(
+                        resetTrigger = resendTurnstileResetTrigger,
+                        onToken = { token -> resendTurnstileToken = token },
+                        onExpired = { resendTurnstileToken = null },
+                        onError = { msg ->
+                            resendTurnstileToken = null
+                            onTurnstileError(msg)
+                        },
+                        isDarkTheme = isDarkTheme,
+                        modifier = Modifier.testTag("resend_turnstile_widget")
+                    )
+                }
 
                 OutlinedButton(
                     onClick = {
@@ -312,6 +321,7 @@ fun VerifyEmailForm(
                     }
                 }
             }
+        }
         }
 
         Spacer(modifier = Modifier.height(12.dp))

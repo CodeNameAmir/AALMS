@@ -63,6 +63,7 @@ fun ServerToolsScreen(
     val categories by viewModel.allCategories.collectAsState()
     val tags by viewModel.allTags.collectAsState()
     val databaseMode by viewModel.databaseMode.collectAsState()
+    val cloudProvider by viewModel.cloudProvider.collectAsState()
     val supabaseConnectionStatus by viewModel.supabaseConnectionStatus.collectAsState()
     val supabaseError by viewModel.supabaseError.collectAsState()
     val isSwitchingDatabase by viewModel.isSwitchingDatabase.collectAsState()
@@ -241,7 +242,8 @@ fun ServerToolsScreen(
                     }
                     onDone(ok, err)
                 }
-            }
+            },
+            cloudProvider = cloudProvider
         )
     }
 
@@ -266,7 +268,8 @@ fun ServerToolsScreen(
                         onError(err ?: "Failed to delete account")
                     }
                 }
-            }
+            },
+            cloudProvider = cloudProvider
         )
     }
 
@@ -445,7 +448,7 @@ fun ServerToolsScreen(
                                         )
                                         Column {
                                             Text(
-                                                text = if (isSupabase) "Database: Supabase" else "Database: Local SQLite",
+                                                text = if (isSupabase) "Database: ${cloudProvider.label}" else "Database: Local SQLite",
                                                 fontFamily = GeistFontFamily,
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 14.sp,

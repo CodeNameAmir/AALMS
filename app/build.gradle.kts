@@ -30,6 +30,44 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TURNSTILE_BASE_URL", "\"https://localhost/\"")
+
+        fun readPropsIfPresent(file: java.io.File): Properties = Properties().apply {
+            if (file.isFile) {
+                file.inputStream().use { load(it) }
+            }
+        }
+        fun cleanConfigValue(raw: String?): String =
+            raw?.trim()?.trim('"', '\'')?.trim().orEmpty()
+        fun escapeBuildConfigString(value: String): String =
+            value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "").replace("\r", "")
+
+        val envFileProps = readPropsIfPresent(rootProject.file(".env"))
+        val localFileProps = readPropsIfPresent(rootProject.file("local.properties"))
+
+        fun resolvePublicConfig(vararg keys: String): String {
+            for (key in keys) {
+                val fromEnv = cleanConfigValue(System.getenv(key))
+                if (fromEnv.isNotEmpty()) return fromEnv
+            }
+            for (key in keys) {
+                val fromGradle = cleanConfigValue(providers.gradleProperty(key).orNull)
+                if (fromGradle.isNotEmpty()) return fromGradle
+            }
+            for (key in keys) {
+                val fromEnvFile = cleanConfigValue(envFileProps.getProperty(key))
+                if (fromEnvFile.isNotEmpty()) return fromEnvFile
+            }
+            for (key in keys) {
+                val fromLocal = cleanConfigValue(localFileProps.getProperty(key))
+                if (fromLocal.isNotEmpty()) return fromLocal
+            }
+            return ""
+        }
+
+        val arianetUrl = resolvePublicConfig("ARIANET_URL")
+        val arianetAnonKey = resolvePublicConfig("ARIANET_ANON_KEY", "ARIANET_KEY")
+        buildConfigField("String", "ARIANET_URL", "\"${escapeBuildConfigString(arianetUrl)}\"")
+        buildConfigField("String", "ARIANET_ANON_KEY", "\"${escapeBuildConfigString(arianetAnonKey)}\"")
     }
 
     val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -136,6 +174,9 @@ android {
 secrets {
     propertiesFileName = ".env"
     defaultPropertiesFileName = ".env.example"
+    ignoreList.add("ARIANET_URL")
+    ignoreList.add("ARIANET_ANON_KEY")
+    ignoreList.add("ARIANET_KEY")
 }
 
 dependencies {

@@ -9,6 +9,7 @@ import com.example.myapplication.data.supabase.SupabaseLogService
 import com.example.myapplication.data.supabase.SupabaseManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class LogApplication : Application() {
     val applicationScope = CoroutineScope(SupervisorJob())
@@ -21,8 +22,12 @@ class LogApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (SupabaseManager.isConfigured()) {
-            SupabaseManager.getClient()
+        applicationScope.launch {
+            userManager.syncCloudConfigToManager()
+            val active = SupabaseManager.getActiveProvider()
+            if (SupabaseManager.isConfigured(active)) {
+                SupabaseManager.getClient(active)
+            }
         }
     }
 }

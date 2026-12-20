@@ -40,6 +40,7 @@ fun StatsScreen(
     val statsUiState by viewModel.statsUiState.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val databaseMode by viewModel.databaseMode.collectAsState()
+    val cloudProvider by viewModel.cloudProvider.collectAsState()
     val supabaseError by viewModel.supabaseError.collectAsState()
     val isLoadingStats = statsUiState is StatsUiState.Loading || isRefreshing
     val readyState = statsUiState as? StatsUiState.Ready
@@ -103,7 +104,7 @@ fun StatsScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Text(
-                            text = if (databaseMode == DatabaseMode.SUPABASE) "Supabase" else "Local SQLite",
+                            text = if (databaseMode == DatabaseMode.SUPABASE) cloudProvider.shortLabel else "Local SQLite",
                             fontFamily = SpaceMonoFontFamily,
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.primary,
@@ -153,7 +154,7 @@ fun StatsScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Supabase Connection Error",
+                                        text = "${cloudProvider.shortLabel} Connection Error",
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onErrorContainer,
                                         fontSize = 14.sp
