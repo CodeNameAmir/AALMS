@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -30,26 +32,35 @@ android {
         buildConfigField("String", "TURNSTILE_BASE_URL", "\"https://localhost/\"")
     }
 
-    val releaseStorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-        ?: providers.gradleProperty("ANDROID_KEYSTORE_PATH").orNull
-    val releaseStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-        ?: providers.gradleProperty("ANDROID_KEYSTORE_PASSWORD").orNull
-    val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
-        ?: providers.gradleProperty("ANDROID_KEY_ALIAS").orNull
-    val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
-        ?: providers.gradleProperty("ANDROID_KEY_PASSWORD").orNull
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    val keystoreProperties = Properties().apply {
+        if (keystorePropertiesFile.isFile) {
+            keystorePropertiesFile.inputStream().use { load(it) }
+        }
+    }
+
+    val releaseStorePath = (System.getenv("RELEASE_STORE_FILE")?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.getProperty("storeFile")?.takeIf { it.isNotBlank() })
+        ?.trim()
+    val releaseStorePassword = System.getenv("RELEASE_STORE_PASSWORD")?.takeIf { it.isNotEmpty() }
+        ?: keystoreProperties.getProperty("storePassword")?.takeIf { it.isNotEmpty() }
+    val releaseKeyAlias = (System.getenv("RELEASE_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.getProperty("keyAlias")?.takeIf { it.isNotBlank() })
+        ?.trim()
+    val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")?.takeIf { it.isNotEmpty() }
+        ?: keystoreProperties.getProperty("keyPassword")?.takeIf { it.isNotEmpty() }
 
     val hasAnyReleaseSigningInput = !releaseStorePath.isNullOrBlank() ||
-        !releaseStorePassword.isNullOrBlank() ||
+        !releaseStorePassword.isNullOrEmpty() ||
         !releaseKeyAlias.isNullOrBlank() ||
-        !releaseKeyPassword.isNullOrBlank()
+        !releaseKeyPassword.isNullOrEmpty()
 
     val hasReleaseSigning = if (hasAnyReleaseSigningInput) {
         val missing = mutableListOf<String>()
-        if (releaseStorePath.isNullOrBlank()) missing += "ANDROID_KEYSTORE_PATH"
-        if (releaseStorePassword.isNullOrBlank()) missing += "ANDROID_KEYSTORE_PASSWORD"
-        if (releaseKeyAlias.isNullOrBlank()) missing += "ANDROID_KEY_ALIAS"
-        if (releaseKeyPassword.isNullOrBlank()) missing += "ANDROID_KEY_PASSWORD"
+        if (releaseStorePath.isNullOrBlank()) missing += "RELEASE_STORE_FILE / storeFile"
+        if (releaseStorePassword.isNullOrEmpty()) missing += "RELEASE_STORE_PASSWORD / storePassword"
+        if (releaseKeyAlias.isNullOrBlank()) missing += "RELEASE_KEY_ALIAS / keyAlias"
+        if (releaseKeyPassword.isNullOrEmpty()) missing += "RELEASE_KEY_PASSWORD / keyPassword"
         if (missing.isNotEmpty()) {
             throw GradleException("Incomplete release signing configuration. Missing: ${missing.joinToString(", ")}")
         }

@@ -83,7 +83,7 @@ Exact versions read from the repository build configuration:
 | **JDK** | **JDK 21** (daemon toolchain; Java `11` bytecode target) | `gradle/gradle-daemon-jvm.properties`, `app/build.gradle.kts` |
 | **Gradle** | Wrapper `9.3.1` (provided via `./gradlew`) | `gradle/wrapper/gradle-wrapper.properties` |
 | **Kotlin / KSP** | Kotlin `2.4.0`, KSP `2.3.10` | `gradle/libs.versions.toml` |
-| **Android SDK** | `compileSdk = 35`, `targetSdk = 35`, `minSdk = 24`, Build-Tools `35.0.0` | `app/build.gradle.kts`, `.github/workflows/release.yml` |
+| **Android SDK** | `compileSdk = 36`, `targetSdk = 36`, `minSdk = 24`, Build-Tools `36.0.0` | `app/build.gradle.kts`, `.github/workflows/release.yml` |
 | **App Identifiers** | `applicationId = "com.cna.logbook"`, `namespace = "com.example.myapplication"` | `app/build.gradle.kts` |
 
 ### Optional External Accounts (Cloud Mode Only)
@@ -156,11 +156,15 @@ Injected by the Secrets Gradle Plugin (`propertiesFileName = ".env"`, `defaultPr
 
 | Variable / Property | Purpose | Required | Scope |
 | --- | --- | --- | --- |
-| `ANDROID_KEYSTORE_PATH` | Path to local `.jks`/`.keystore` file for release signing | Release builds | **Secret (local / CI only)** |
-| `ANDROID_KEYSTORE_BASE64` | Base64-encoded keystore used by `.github/workflows/release.yml` | GitHub Releases | **Secret (CI only)** |
-| `ANDROID_KEYSTORE_PASSWORD` | Keystore password | Release builds | **Secret (local / CI only)** |
-| `ANDROID_KEY_ALIAS` | Signing key alias | Release builds | **Secret (local / CI only)** |
-| `ANDROID_KEY_PASSWORD` | Signing key password | Release builds | **Secret (local / CI only)** |
+| `keystore.properties` | Local signing properties file (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`); copy from `keystore.properties.example` (gitignored) | Local release builds | **Secret (local only)** |
+| `RELEASE_STORE_FILE` | Path to `.jks`/`.keystore` file for release signing (overrides `keystore.properties`) | Release builds (CI / env) | **Secret (local / CI only)** |
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded release keystore decoded to a temporary file by `.github/workflows/release.yml` | GitHub Releases | **Secret (CI only)** |
+| `ANDROID_KEYSTORE_PASSWORD` | GitHub Actions secret for keystore password (workflow also falls back to `RELEASE_STORE_PASSWORD`) | GitHub Releases | **Secret (CI only)** |
+| `ANDROID_KEY_ALIAS` | GitHub Actions secret for signing key alias (workflow also falls back to `RELEASE_KEY_ALIAS`) | GitHub Releases | **Secret (CI only)** |
+| `ANDROID_KEY_PASSWORD` | GitHub Actions secret for signing key password (workflow also falls back to `RELEASE_KEY_PASSWORD`) | GitHub Releases | **Secret (CI only)** |
+| `RELEASE_STORE_PASSWORD` | Keystore password env var read directly by Gradle (or fallback CI secret) | Release builds | **Secret (local / CI only)** |
+| `RELEASE_KEY_ALIAS` | Signing key alias env var read directly by Gradle (or fallback CI secret) | Release builds | **Secret (local / CI only)** |
+| `RELEASE_KEY_PASSWORD` | Signing key password env var read directly by Gradle (or fallback CI secret) | Release builds | **Secret (local / CI only)** |
 | `-PenableAbiSplits=true` | Enables `arm64-v8a`, `armeabi-v7a`, and `universal` APK splits | Optional | Build property |
 | `-PversionName` / `APP_VERSION_NAME` | Overrides default `versionName` (`"1.0"`) | Optional | Build property / env |
 | `-PversionCode` / `APP_VERSION_CODE` | Overrides default `versionCode` (`1`) | Optional | Build property / env |
@@ -206,13 +210,62 @@ Run from the repository root:
   -PversionCode=2
 ```
 
+### Installation & Automatic Updates via Obtainium
+
+Pre-built signed APKs are published on GitHub Releases and ready for automatic updates with **[Obtainium](https://github.com/ImranR98/Obtainium)**:
+
+1. Open **Obtainium** on your Android device and tap **Add App**.
+2. Enter this repository's GitHub Releases URL:
+   ```text
+   https://github.com/YOUR_GITHUB_USER/YOUR_REPO
+   ```
+   (Replace with your fork or upstream repository URL, or paste its `/releases` URL directly.)
+3. Under **APK filter regular expression** (optional, recommended for smaller downloads):
+   - Modern 64-bit devices: `arm64-v8a\.apk$`
+   - Older 32-bit devices: `armeabi-v7a\.apk$`
+   - Universal fallback: `universal\.apk$`
+4. Tap **Add** and **Install**. Obtainium tracks new `v*` releases and verifies that update signatures match your installed release keystore (`com.cna.logbook`).
+
+#### SHA-256 Verification
+
+Every GitHub Release attaches `SHA256SUMS.txt` alongside the signed APKs and AAB. To verify a downloaded artifact locally:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+Or on Windows PowerShell:
+
+```powershell
+Get-FileHash .\Logbook-v1.0.0-arm64-v8a.apk -Algorithm SHA256
+```
+
+Compare the output hash against the corresponding line in `SHA256SUMS.txt` (or the release notes table).
+
 ### Automated GitHub Releases
 
-`.github/workflows/release.yml` runs on pushes to tags matching `v*` (or manual `workflow_dispatch`):
-1. Runs `:app:testDebugUnitTest`.
-2. Injects `SUPABASE_URL`, `SUPABASE_KEY`, and `TURNSTILE_SITE_KEY` from GitHub Secrets into a temporary `.env` (deleted in an `if: always()` cleanup step).
-3. Builds R8-minified, signed Release APKs (`Logbook-<tag>-arm64-v8a.apk`, `Logbook-<tag>-armeabi-v7a.apk`, `Logbook-<tag>-universal.apk`) and `Logbook-<tag>.aab`.
-4. Verifies signatures with `apksigner` / `jarsigner` and publishes SHA-256 checksums in the GitHub Release notes.
+`.github/workflows/release.yml` runs on pushes to tags matching `v*` (or manual `workflow_dispatch` with a `tag` input):
+1. Validates required signing secrets and fails fast if any are missing.
+2. Runs `./gradlew :app:testDebugUnitTest --no-daemon`.
+3. Decodes `ANDROID_KEYSTORE_BASE64` to a temporary `.jks` file and writes only public client configuration (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `TURNSTILE_SITE_KEY`) into a temporary `.env` file (both deleted in an `if: always()` cleanup step).
+4. Builds R8-minified, signed Release APKs (`Logbook-<tag>-arm64-v8a.apk`, `Logbook-<tag>-armeabi-v7a.apk`, `Logbook-<tag>-universal.apk`) and `Logbook-<tag>.aab`.
+5. Verifies signatures with `apksigner` / `jarsigner`, generates and checks `SHA256SUMS.txt`, and publishes all assets plus `SHA256SUMS.txt` to the GitHub Release.
+
+#### Required GitHub Actions Secrets & Variables
+
+Configure under **Repository Settings → Secrets and variables → Actions**:
+
+| Name | Type | Purpose |
+| --- | --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Secret (required) | Base64-encoded release `.jks`/`.keystore` (`base64 -w 0 release.jks`) |
+| `ANDROID_KEYSTORE_PASSWORD` | Secret (required) | Keystore password (fallback: `RELEASE_STORE_PASSWORD`) |
+| `ANDROID_KEY_ALIAS` | Secret (required) | Signing key alias (fallback: `RELEASE_KEY_ALIAS`) |
+| `ANDROID_KEY_PASSWORD` | Secret (required) | Signing key password (fallback: `RELEASE_KEY_PASSWORD`) |
+| `SUPABASE_URL` | Secret or Variable (optional) | Public Supabase project URL for Cloud mode |
+| `SUPABASE_ANON_KEY` | Secret or Variable (optional) | Public Supabase `anon`/publishable key (workflow also falls back to legacy `SUPABASE_KEY` if set; mapped to `.env` `SUPABASE_KEY` for `BuildConfig`) |
+| `TURNSTILE_SITE_KEY` | Secret or Variable (optional) | Public Cloudflare Turnstile site key |
+
+> Never add `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, or `TURNSTILE_SECRET_KEY` to GitHub Actions Android build secrets or Gradle properties.
 
 ---
 

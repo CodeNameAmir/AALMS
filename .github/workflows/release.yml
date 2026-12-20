@@ -70,9 +70,9 @@ jobs:
       - name: Validate required signing secrets
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.RELEASE_KEY_PASSWORD }}
         run: |
           missing=()
           [ -z "$KEYSTORE_B64" ] && missing+=("ANDROID_KEYSTORE_BASE64")
@@ -97,7 +97,7 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -108,15 +108,15 @@ jobs:
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
-      - name: Restore release keystore and configure environment secrets
+      - name: Restore release keystore and configure public client environment
         id: env_config
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          SUPABASE_URL_SECRET: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY_SECRET: ${{ secrets.SUPABASE_KEY }}
-          TURNSTILE_SITE_KEY_SECRET: ${{ secrets.TURNSTILE_SITE_KEY }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.RELEASE_KEY_ALIAS }}
+          SUPABASE_URL_SECRET: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY_SECRET: ${{ secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY || secrets.SUPABASE_KEY || vars.SUPABASE_KEY }}
+          TURNSTILE_SITE_KEY_SECRET: ${{ secrets.TURNSTILE_SITE_KEY || vars.TURNSTILE_SITE_KEY }}
         run: |
           KEYSTORE_PATH="${{ runner.temp }}/release-keystore.jks"
           printf '%s' "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_PATH"
@@ -128,7 +128,7 @@ jobs:
 
           if ! keytool -list \
               -keystore "$KEYSTORE_PATH" \
-              -storepass "$KEYSTORE_PASS" \
+              -storepass:env KEYSTORE_PASS \
               -alias "$KEY_ALIAS" >/dev/null 2>&1; then
             echo "::error::Failed to verify release keystore or alias. Check ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS."
             exit 1
@@ -139,9 +139,11 @@ jobs:
           }
 
           SUPABASE_URL_CLEAN="$(clean_val "$SUPABASE_URL_SECRET")"
-          SUPABASE_KEY_CLEAN="$(clean_val "$SUPABASE_KEY_SECRET")"
+          SUPABASE_KEY_CLEAN="$(clean_val "$SUPABASE_ANON_KEY_SECRET")"
           TURNSTILE_SITE_KEY_CLEAN="$(clean_val "$TURNSTILE_SITE_KEY_SECRET")"
 
+          # Write only public client configuration consumed by the Secrets Gradle Plugin (.env -> BuildConfig).
+          # SupabaseManager reads BuildConfig.SUPABASE_KEY, so SUPABASE_ANON_KEY is written as SUPABASE_KEY.
           if [ -n "$SUPABASE_URL_CLEAN" ] || [ -n "$SUPABASE_KEY_CLEAN" ] || [ -n "$TURNSTILE_SITE_KEY_CLEAN" ]; then
             {
               [ -n "$SUPABASE_URL_CLEAN" ] && printf 'SUPABASE_URL=%s\n' "$SUPABASE_URL_CLEAN"
@@ -152,18 +154,18 @@ jobs:
 
           if [ -n "$SUPABASE_KEY_CLEAN" ] && [[ "$SUPABASE_KEY_CLEAN" != your_* ]]; then
             echo "supabase_configured=true" >> "$GITHUB_OUTPUT"
-            echo "Supabase configuration injected from GitHub Secrets (key value hidden)."
+            echo "Public Supabase configuration injected into build environment (value redacted)."
           else
             echo "supabase_configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::GitHub Secret SUPABASE_KEY is missing or still a placeholder. The built APK will only support Local SQLite. Add SUPABASE_KEY (publishable/anon key) under Repository Settings -> Secrets and variables -> Actions."
+            echo "::warning::SUPABASE_ANON_KEY is missing or still a placeholder. The built APK will only support Local SQLite. Add SUPABASE_ANON_KEY (publishable/anon key) under Repository Settings -> Secrets and variables -> Actions."
           fi
 
       - name: Build signed Release APKs (arm64-v8a, armeabi-v7a & universal)
         env:
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RELEASE_STORE_FILE: ${{ runner.temp }}/release-keystore.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.RELEASE_KEY_PASSWORD }}
         run: |
           ./gradlew :app:assembleRelease \
             -PenableAbiSplits=true \
@@ -173,10 +175,10 @@ jobs:
 
       - name: Build signed Release AAB
         env:
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RELEASE_STORE_FILE: ${{ runner.temp }}/release-keystore.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.RELEASE_KEY_PASSWORD }}
         run: |
           ./gradlew :app:bundleRelease \
             -PversionName="${{ steps.version.outputs.version_name }}" \
@@ -201,11 +203,11 @@ jobs:
           ")
           echo "Release BuildConfig SUPABASE_KEY configured: ${HAS_KEY}"
           if [ "$EXPECT_SUPABASE" = "true" ] && [ "$HAS_KEY" != "true" ]; then
-            echo "::error::SUPABASE_KEY secret was provided, but it was not injected into Release BuildConfig.java."
+            echo "::error::SUPABASE_ANON_KEY was provided, but it was not injected into Release BuildConfig.java."
             exit 1
           fi
 
-      - name: Verify signatures, rename assets, and compute SHA-256
+      - name: Verify signatures, rename assets, and generate SHA256SUMS.txt
         id: package
         run: |
           BUILT_ARM64_APK="app/build/outputs/apk/release/app-arm64-v8a-release.apk"
@@ -245,10 +247,17 @@ jobs:
           cp "$BUILT_AAB" "${ASSETS_DIR}/${AAB_FILENAME}"
 
           cd "$ASSETS_DIR"
-          APK_ARM64_SHA256=$(sha256sum "$APK_ARM64_FILENAME" | awk '{print $1}')
-          APK_ARMV7_SHA256=$(sha256sum "$APK_ARMV7_FILENAME" | awk '{print $1}')
-          APK_UNIVERSAL_SHA256=$(sha256sum "$APK_UNIVERSAL_FILENAME" | awk '{print $1}')
-          AAB_SHA256=$(sha256sum "$AAB_FILENAME" | awk '{print $1}')
+          sha256sum \
+            "$APK_ARM64_FILENAME" \
+            "$APK_ARMV7_FILENAME" \
+            "$APK_UNIVERSAL_FILENAME" \
+            "$AAB_FILENAME" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+          APK_ARM64_SHA256=$(awk -v f="$APK_ARM64_FILENAME" '$2==f {print $1}' SHA256SUMS.txt)
+          APK_ARMV7_SHA256=$(awk -v f="$APK_ARMV7_FILENAME" '$2==f {print $1}' SHA256SUMS.txt)
+          APK_UNIVERSAL_SHA256=$(awk -v f="$APK_UNIVERSAL_FILENAME" '$2==f {print $1}' SHA256SUMS.txt)
+          AAB_SHA256=$(awk -v f="$AAB_FILENAME" '$2==f {print $1}' SHA256SUMS.txt)
 
           {
             echo "apk_arm64_filename=${APK_ARM64_FILENAME}"
@@ -274,6 +283,7 @@ jobs:
           path: |
             ${{ runner.temp }}/release-assets/*.apk
             ${{ runner.temp }}/release-assets/*.aab
+            ${{ runner.temp }}/release-assets/SHA256SUMS.txt
           retention-days: 7
           if-no-files-found: error
 
@@ -299,6 +309,7 @@ jobs:
       - name: Verify release asset checksums
         working-directory: release-assets
         run: |
+          sha256sum -c SHA256SUMS.txt
           printf '%s  %s\n%s  %s\n%s  %s\n%s  %s\n' \
             "${{ needs.build.outputs.apk_arm64_sha256 }}" "${{ needs.build.outputs.apk_arm64_filename }}" \
             "${{ needs.build.outputs.apk_armv7_sha256 }}" "${{ needs.build.outputs.apk_armv7_filename }}" \
@@ -334,13 +345,14 @@ jobs:
             printf '## Release %s\n\n' "$RELEASE_TAG" > "$NOTES_FILE"
           fi
 
-          SUPABASE_STATUS="Not configured (Local SQLite only — set \`SUPABASE_KEY\` GitHub Secret)"
+          SUPABASE_STATUS="Not configured (Local SQLite only — set \`SUPABASE_ANON_KEY\` GitHub Secret)"
           if [ "$SUPABASE_CONFIGURED" = "true" ]; then
             SUPABASE_STATUS="Configured"
           fi
 
           {
             printf '### Downloads & Verification\n'
+            printf -- '- **Package ID:** `com.cna.logbook`\n'
             printf -- '- **Version Name:** `%s`\n' "${VERSION_NAME}"
             printf -- '- **Version Code:** `%s`\n' "${VERSION_CODE}"
             printf -- '- **Supabase Cloud:** %s\n\n' "${SUPABASE_STATUS}"
@@ -350,11 +362,20 @@ jobs:
             printf '| `%s` | Older 32-bit Android phones (`armeabi-v7a`) | `%s` |\n' "${APK_ARMV7_FILENAME}" "${APK_ARMV7_SHA256}"
             printf '| `%s` | Universal fallback (all supported ABIs) | `%s` |\n' "${APK_UNIVERSAL_FILENAME}" "${APK_UNIVERSAL_SHA256}"
             printf '| `%s` | Android App Bundle (Google Play / `bundletool`) | `%s` |\n' "${AAB_FILENAME}" "${AAB_SHA256}"
+            printf '| `SHA256SUMS.txt` | Checksum manifest for `sha256sum -c` verification | — |\n'
           } >> "$NOTES_FILE"
 
-          PRERELEASE_FLAG=""
+          ASSETS=(
+            "release-assets/${APK_ARM64_FILENAME}"
+            "release-assets/${APK_ARMV7_FILENAME}"
+            "release-assets/${APK_UNIVERSAL_FILENAME}"
+            "release-assets/${AAB_FILENAME}"
+            "release-assets/SHA256SUMS.txt"
+          )
+
+          EXTRA_FLAGS=()
           if [[ "$VERSION_NAME" == *-* ]]; then
-            PRERELEASE_FLAG="--prerelease"
+            EXTRA_FLAGS+=("--prerelease")
           fi
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
@@ -362,21 +383,12 @@ jobs:
             gh release edit "$RELEASE_TAG" \
               --title "$RELEASE_TAG" \
               --notes-file "$NOTES_FILE"
-            gh release upload "$RELEASE_TAG" \
-              "release-assets/${APK_ARM64_FILENAME}" \
-              "release-assets/${APK_ARMV7_FILENAME}" \
-              "release-assets/${APK_UNIVERSAL_FILENAME}" \
-              "release-assets/${AAB_FILENAME}" \
-              --clobber
+            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
           else
             echo "Creating GitHub Release ${RELEASE_TAG}."
-            gh release create "$RELEASE_TAG" \
-              "release-assets/${APK_ARM64_FILENAME}" \
-              "release-assets/${APK_ARMV7_FILENAME}" \
-              "release-assets/${APK_UNIVERSAL_FILENAME}" \
-              "release-assets/${AAB_FILENAME}" \
+            gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
               --title "$RELEASE_TAG" \
               --notes-file "$NOTES_FILE" \
               --target "${{ github.sha }}" \
-              $PRERELEASE_FLAG
+              "${EXTRA_FLAGS[@]}"
           fi
