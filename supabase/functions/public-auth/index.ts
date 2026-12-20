@@ -24,8 +24,7 @@
 // Optional Edge Function secrets:
 //   - TURNSTILE_ALLOWED_HOSTNAMES (comma-separated list, e.g. "localhost,auth.yourdomain.com")
 //   - APP_NAME                    (default: "Logbook")
-//   - OTP_TTL_MINUTES             (default: "15", clamped 5..60)
-//   - OTP_COOLDOWN_SECONDS        (default: "60", clamped 30..600)
+//   - OTP_TTL_MINUTES             (default: "10", clamped 5..60)
 //   - ALLOWED_ORIGINS             (comma-separated browser CORS origins; omitted by default)
 //
 // NOTE: The Android client never communicates with the email provider directly.
@@ -44,10 +43,10 @@ interface RpcResult {
   code?: string;
   message?: string;
   verification_pending?: boolean;
-  should_send_email?: boolean;
-  account_found?: boolean;
+  should_send?: boolean;
   email?: string;
-  username?: string;
+  username?: string | null;
+  expires_at?: string | null;
   retry_after_seconds?: number;
 }
 
@@ -132,6 +131,15 @@ function generateOtpCode(): string {
       return String(buf[0] % range).padStart(6, "0");
     }
   }
+}
+
+/** Compute lowercase 64-character SHA-256 hex digest using Web Crypto. */
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 async function verifyTurnstile(
@@ -269,8 +277,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const resendApiKey = (Deno.env.get("RESEND_API_KEY") ?? "").trim();
   const fromEmail = (Deno.env.get("RESEND_FROM_EMAIL") ?? "").trim();
   const appName = (Deno.env.get("APP_NAME") ?? "Logbook").trim() || "Logbook";
-  const otpTtlMinutes = clampInt(Deno.env.get("OTP_TTL_MINUTES"), 15, 5, 60);
-  const otpCooldownSeconds = clampInt(Deno.env.get("OTP_COOLDOWN_SECONDS"), 60, 30, 600);
+  const otpTtlMinutes = clampInt(Deno.env.get("OTP_TTL_MINUTES"), 10, 5, 60);
 
   if (
     !supabaseUrl.startsWith("https://") ||
@@ -363,26 +370,31 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }
 
       const otpCode = generateOtpCode();
+      const codeHash = await sha256Hex(otpCode);
       const rpcRes = await callServiceRpc(
         supabaseUrl,
         serviceRoleKey,
-        "lb_service_create_pending_user",
+        "lb_register_pending_user",
         {
-          p_email: email,
           p_username: username,
+          p_email: email,
           p_password: password,
-          p_otp_code: otpCode,
-          p_otp_ttl_minutes: otpTtlMinutes,
-          p_otp_cooldown_seconds: otpCooldownSeconds,
+          p_code_hash: codeHash,
+          p_ttl_minutes: otpTtlMinutes,
         },
       );
 
       if (!rpcRes) {
-        throw new Error("Empty response from lb_service_create_pending_user");
+        throw new Error("Empty response from lb_register_pending_user");
       }
 
       const code = rpcRes.code ?? "";
-      if (code === "INVALID_EMAIL" || code === "INVALID_USERNAME" || code === "INVALID_PASSWORD") {
+      if (
+        code === "INVALID_EMAIL" ||
+        code === "INVALID_USERNAME" ||
+        code === "INVALID_PASSWORD" ||
+        code === "INVALID_OTP_HASH"
+      ) {
         return jsonResponse(400, { ok: false, code, message: rpcRes.message ?? "Invalid signup input." }, req);
       }
       if (code === "EMAIL_TAKEN" || code === "USERNAME_TAKEN") {
@@ -390,7 +402,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }
 
       if (code === "EMAIL_PENDING_VERIFICATION") {
-        if (rpcRes.should_send_email) {
+        if (rpcRes.should_send) {
           const sent = await sendVerificationEmail({
             resendApiKey,
             fromEmail,
@@ -434,30 +446,32 @@ Deno.serve(async (req: Request): Promise<Response> => {
         return jsonResponse(400, { ok: false, code: code || "SIGNUP_FAILED", message: rpcRes.message ?? "Could not create account." }, req);
       }
 
-      const sent = await sendVerificationEmail({
-        resendApiKey,
-        fromEmail,
-        toEmail: rpcRes.email ?? email,
-        username: rpcRes.username ?? username,
-        otpCode,
-        appName,
-        ttlMinutes: otpTtlMinutes,
-      });
+      if (rpcRes.should_send !== false) {
+        const sent = await sendVerificationEmail({
+          resendApiKey,
+          fromEmail,
+          toEmail: rpcRes.email ?? email,
+          username: rpcRes.username ?? username,
+          otpCode,
+          appName,
+          ttlMinutes: otpTtlMinutes,
+        });
 
-      if (!sent) {
-        await callServiceRpc(supabaseUrl, serviceRoleKey, "lb_service_clear_otp_cooldown", { p_email: email });
-        return jsonResponse(
-          502,
-          {
-            ok: false,
-            code: "EMAIL_DELIVERY_FAILED",
-            verification_pending: true,
-            email: rpcRes.email ?? email,
-            username: rpcRes.username ?? username,
-            message: "Account created, but we could not send the verification email. Please try resending the code.",
-          },
-          req,
-        );
+        if (!sent) {
+          await callServiceRpc(supabaseUrl, serviceRoleKey, "lb_service_clear_otp_cooldown", { p_email: email });
+          return jsonResponse(
+            502,
+            {
+              ok: false,
+              code: "EMAIL_DELIVERY_FAILED",
+              verification_pending: true,
+              email: rpcRes.email ?? email,
+              username: rpcRes.username ?? username,
+              message: "Account created, but we could not send the verification email. Please try resending the code.",
+            },
+            req,
+          );
+        }
       }
 
       return jsonResponse(
@@ -475,24 +489,24 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     // action === "resend_otp"
     const otpCode = generateOtpCode();
+    const codeHash = await sha256Hex(otpCode);
     const rpcRes = await callServiceRpc(
       supabaseUrl,
       serviceRoleKey,
-      "lb_service_issue_email_otp",
+      "lb_issue_email_otp",
       {
         p_email: email,
-        p_otp_code: otpCode,
-        p_otp_ttl_minutes: otpTtlMinutes,
-        p_otp_cooldown_seconds: otpCooldownSeconds,
+        p_code_hash: codeHash,
+        p_ttl_minutes: otpTtlMinutes,
       },
     );
 
     if (!rpcRes) {
-      throw new Error("Empty response from lb_service_issue_email_otp");
+      throw new Error("Empty response from lb_issue_email_otp");
     }
 
-    if (rpcRes.code === "INVALID_EMAIL") {
-      return jsonResponse(400, { ok: false, code: "INVALID_EMAIL", message: rpcRes.message ?? "Please enter a valid email address." }, req);
+    if (rpcRes.code === "INVALID_EMAIL" || rpcRes.code === "INVALID_OTP_HASH") {
+      return jsonResponse(400, { ok: false, code: rpcRes.code, message: rpcRes.message ?? "Please enter a valid email address." }, req);
     }
 
     if (rpcRes.code === "OTP_COOLDOWN") {
@@ -507,7 +521,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       );
     }
 
-    if (rpcRes.should_send_email) {
+    if (rpcRes.should_send) {
       const sent = await sendVerificationEmail({
         resendApiKey,
         fromEmail,

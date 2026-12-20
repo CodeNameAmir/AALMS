@@ -26,6 +26,7 @@ import com.example.myapplication.ui.theme.GeistFontFamily
 import com.example.myapplication.ui.theme.SpaceGroteskFontFamily
 import com.example.myapplication.ui.theme.VazirmatnFontFamily
 
+private const val DEVELOPER_SUPPORT_EMAIL = "codenameamir.ai@gmail.com"
 private const val PRIVACY_POLICY_URL =
     "https://github.com/CodeNameAmir/AALMS/blob/main/PRIVACY_POLICY.md"
 
@@ -53,7 +54,7 @@ private val EnglishPolicySections = listOf(
     ),
     PolicySection(
         heading = "5. Deletion & Contact",
-        body = "You can export or delete logs, attachments, and tokens in the app at any time. Uninstalling removes all local data. For cloud account deletion requests, email codenameamir.ai@gmail.com."
+        body = "You can export or delete logs, attachments, and tokens in the app at any time. To permanently delete your account and all associated data (Local or Cloud), open Settings → Account & Security → Delete Account and confirm with your password. Uninstalling also removes all local data. If you no longer have access to the app, you may request cloud account deletion by emailing $DEVELOPER_SUPPORT_EMAIL."
     )
 )
 
@@ -75,8 +76,8 @@ private val PersianPolicySections = listOf(
         body = "این برنامه هیچ‌گونه SDK تبلیغاتی یا سرویس ردیابی رفتار کاربر ندارد و اطلاعات شما را به هیچ شخص ثالثی نمی‌فروشد."
     ),
     PolicySection(
-        heading = "۵. حذف اطلاعات و ارتباط با توسعه‌دهنده",
-        body = "هر زمان می‌توانید لاگ‌ها، فایل‌ها و توکن‌ها را در برنامه حذف یا خروجی بگیرید. برای درخواست حذف حساب ابری به ایمیل codenameamir.ai@gmail.com پیام دهید."
+        heading = "۵. حذف حساب، اطلاعات و ارتباط با توسعه‌دهنده",
+        body = "هر زمان می‌توانید لاگ‌ها، فایل‌ها و توکن‌ها را در برنامه حذف یا خروجی بگیرید. برای حذف دائمی حساب کاربری و تمام داده‌های آن (لوکال یا ابری)، به مسیر تنظیمات ← حساب و امنیت ← حذف حساب (Delete Account) بروید و با رمزعبور تایید کنید. حذف نصب برنامه نیز تمام داده‌های لوکال را پاک می‌کند. اگر به برنامه دسترسی ندارید، می‌توانید از طریق ایمیل $DEVELOPER_SUPPORT_EMAIL درخواست حذف حساب ابری دهید."
     )
 )
 

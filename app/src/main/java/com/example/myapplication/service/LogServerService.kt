@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -500,17 +501,48 @@ class LogServerService : Service() {
         }
     }
 
+    private fun startDataSyncForeground(message: String) {
+        val notification = createNotification(message)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        _serverErrorFlow.value = "Local web server stopped automatically after reaching the system background time limit."
+        isRunning = false
+        _isRunningFlow.value = false
+        LogServerTileService.requestTileUpdate(applicationContext)
+        try {
+            server?.stop(300, 600)
+        } catch (_: Exception) {
+        }
+        server = null
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Exception) {
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val requestedPort = intent?.getIntExtra(EXTRA_PORT, -1)?.takeIf { it in MIN_PORT..MAX_PORT }
         when (intent?.action) {
             ACTION_START -> {
                 createNotificationChannel()
-                startForeground(NOTIFICATION_ID, createNotification("Starting server..."))
+                startDataSyncForeground("Starting server...")
                 startServer(requestedPort = requestedPort, forceRestart = false)
             }
             ACTION_RESTART -> {
                 createNotificationChannel()
-                startForeground(NOTIFICATION_ID, createNotification("Restarting server..."))
+                startDataSyncForeground("Restarting server...")
                 startServer(requestedPort = requestedPort, forceRestart = true)
             }
             ACTION_STOP -> {
@@ -670,8 +702,14 @@ class LogServerService : Service() {
                 }
 
                 if (wifiLock == null) {
+                    val wifiLockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    }
                     wifiLock = (getSystemService(Context.WIFI_SERVICE) as WifiManager)
-                        .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "LogServerLock")
+                        .createWifiLock(wifiLockMode, "LogServerLock")
                 }
                 if (wifiLock?.isHeld != true) {
                     try {
@@ -846,7 +884,7 @@ class LogServerService : Service() {
                                         if (!SupabaseManager.isConfigured()) {
                                             call.respond(
                                                 HttpStatusCode.BadRequest,
-                                                ErrorResponse("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+                                                ErrorResponse("Cloud sync is not configured in this build.")
                                             )
                                             return@post
                                         }
@@ -1192,7 +1230,7 @@ class LogServerService : Service() {
 
                                 suspend fun resolveSupabaseConnectionInfo(session: WebSession): Pair<String, String?> {
                                     if (!SupabaseManager.isConfigured()) {
-                                        return "not_configured" to "Supabase is not configured. Set SUPABASE_KEY in Secrets panel."
+                                        return "not_configured" to "Cloud sync is not configured in this build."
                                     }
                                     if (session.supabaseToken.isBlank()) {
                                         return "session_required" to "Sign out and sign in with Supabase mode to establish a cloud session."
@@ -1237,7 +1275,7 @@ class LogServerService : Service() {
                                     if (targetMode == DatabaseMode.SUPABASE && !SupabaseManager.isConfigured()) {
                                         call.respond(
                                             HttpStatusCode.BadRequest,
-                                            ErrorResponse("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+                                            ErrorResponse("Cloud sync is not configured in this build.")
                                         )
                                         return@post
                                     }

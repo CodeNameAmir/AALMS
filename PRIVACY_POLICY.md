@@ -62,9 +62,10 @@ Logbook includes an optional embedded web server (`Logbook Server`) that you can
 
 ## 6. Data Retention, Export & Deletion
 
-- **In-App Control:** You can export your logs (JSON or CSV) and delete individual logs, categories, tags, attachments, or API tokens at any time.
-- **Local Data:** Uninstalling the app or clearing app storage from Android Settings permanently deletes all local SQLite data and preferences.
-- **Cloud Account Deletion:** To request deletion of your Supabase cloud account and associated logs, contact **codenameamir.ai@gmail.com** with your username.
+- **In-App Data Control:** You can export your logs (JSON or CSV) and delete individual logs, categories, tags, attachments, or API tokens at any time.
+- **In-App Account Deletion (Local & Cloud):** Open **Tools / Settings → Account & Security → Delete Account**, enter your current password to confirm, and your account along with all associated logs, categories, tags, sessions, attachments (local), and API tokens will be permanently deleted.
+- **Local Data:** Uninstalling the app or clearing app storage from Android Settings also permanently deletes all local SQLite data and preferences.
+- **External Cloud Account Deletion Request:** If you no longer have the app installed, you can follow the instructions on our Account Deletion web page (`docs/delete-account.html`) or email **codenameamir.ai@gmail.com** with your username from the email associated with your account.
 
 ---
 

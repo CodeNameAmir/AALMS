@@ -663,7 +663,7 @@ class LogRepository(
 
     suspend fun syncLocalToSupabase(userId: String, localUserIdOverride: String? = null): Int {
         if (!SupabaseManager.isConfigured()) {
-            throw IllegalStateException("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+            throw IllegalStateException("Cloud sync is not configured in this build.")
         }
         if (!userManager.isInternetAvailable()) {
             throw IllegalStateException("No internet connection. Cannot reach Supabase server.")
@@ -707,7 +707,7 @@ class LogRepository(
 
     suspend fun syncSupabaseToLocal(userId: String, localUserIdOverride: String? = null): Int {
         if (!SupabaseManager.isConfigured()) {
-            throw IllegalStateException("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+            throw IllegalStateException("Cloud sync is not configured in this build.")
         }
         if (!userManager.isInternetAvailable()) {
             throw IllegalStateException("No internet connection. Cannot reach Supabase server.")

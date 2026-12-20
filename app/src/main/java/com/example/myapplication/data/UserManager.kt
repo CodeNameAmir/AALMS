@@ -17,10 +17,12 @@ import com.example.myapplication.data.supabase.SupabaseResendOtpResult
 import com.example.myapplication.data.supabase.SupabaseSignupResult
 import com.example.myapplication.data.supabase.SupabaseVerifyEmailResult
 import com.example.myapplication.util.AndroidKeystoreTokenCipher
+import com.example.myapplication.util.FileUtils
 import com.example.myapplication.util.NetworkUtils
 import com.example.myapplication.util.PasswordUtils
 import com.example.myapplication.util.TokenCipher
 import com.example.myapplication.util.TokenDecryptResult
+import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -378,7 +380,7 @@ class UserManager(
             if (mode == DatabaseMode.SUPABASE) {
                 if (!SupabaseManager.isConfigured()) {
                     return UserLoginOutcome.Failure(
-                        "Supabase is not configured. Set SUPABASE_KEY in Secrets panel or switch to Local SQLite."
+                        "Cloud sync is not configured in this build. Switch to Local SQLite."
                     )
                 }
                 return when (val result = supabaseLogService.login(cleanUsername, passwordPlain)) {
@@ -451,7 +453,7 @@ class UserManager(
     ): SupabaseSignupResult {
         if (!SupabaseManager.isConfigured()) {
             return SupabaseSignupResult.Failure(
-                "Supabase is not configured. Set SUPABASE_KEY in Secrets panel or switch to Local SQLite."
+                "Cloud sync is not configured in this build. Switch to Local SQLite."
             )
         }
         if (!isInternetAvailable()) {
@@ -471,7 +473,7 @@ class UserManager(
     ): SupabaseVerifyEmailResult {
         if (!SupabaseManager.isConfigured()) {
             return SupabaseVerifyEmailResult.Failure(
-                "Supabase is not configured. Set SUPABASE_KEY in Secrets panel or switch to Local SQLite."
+                "Cloud sync is not configured in this build. Switch to Local SQLite."
             )
         }
         if (!isInternetAvailable()) {
@@ -486,7 +488,7 @@ class UserManager(
     ): SupabaseResendOtpResult {
         if (!SupabaseManager.isConfigured()) {
             return SupabaseResendOtpResult.Failure(
-                "Supabase is not configured. Set SUPABASE_KEY in Secrets panel or switch to Local SQLite."
+                "Cloud sync is not configured in this build. Switch to Local SQLite."
             )
         }
         if (!isInternetAvailable()) {
@@ -709,8 +711,61 @@ class UserManager(
         }
     }
 
-    suspend fun logout() {
-        supabaseLogService.logout()
+    suspend fun deleteAccount(
+        userId: String,
+        currentPassword: String,
+        filesDir: File? = null
+    ): Pair<Boolean, String?> {
+        if (currentPassword.isBlank()) {
+            return Pair(false, "Current password is required.")
+        }
+        val mode = databaseMode.first()
+        if (mode == DatabaseMode.SUPABASE) {
+            if (!SupabaseManager.isConfigured()) {
+                return Pair(false, "Cloud sync is not configured in this build.")
+            }
+            if (!isInternetAvailable()) {
+                return Pair(false, "No internet connection. Cannot reach Supabase server.")
+            }
+            val result = supabaseLogService.deleteAccount(currentPassword)
+            if (!result.success) {
+                return Pair(false, result.errorMessage ?: "Failed to delete cloud account.")
+            }
+            // Only remove a local Room mirror row if it has no local password hash,
+            // so separate Local SQLite accounts remain untouched.
+            val mirrorUser = logDao.getUserById(userId)
+            if (mirrorUser != null && mirrorUser.passwordHash.isBlank()) {
+                val paths = (
+                    logDao.getAllAttachmentPathsForUser(userId) +
+                        logDao.getAllLegacyAttachmentPathsForUser(userId)
+                    ).distinct()
+                logDao.deleteUserAndData(userId)
+                if (filesDir != null) {
+                    paths.forEach { FileUtils.deleteInternalFile(filesDir, it) }
+                }
+            }
+            clearUserSessionPrefs(clearLocalApiTokensForUserId = null)
+            return Pair(true, null)
+        }
+
+        val localUser = logDao.getUserById(userId)
+            ?: return Pair(false, "Account not found.")
+        if (!PasswordUtils.checkPassword(currentPassword, localUser.passwordHash)) {
+            return Pair(false, "Current password is incorrect.")
+        }
+        val attachmentPaths = (
+            logDao.getAllAttachmentPathsForUser(userId) +
+                logDao.getAllLegacyAttachmentPathsForUser(userId)
+            ).distinct()
+        logDao.deleteUserAndData(userId)
+        if (filesDir != null) {
+            attachmentPaths.forEach { FileUtils.deleteInternalFile(filesDir, it) }
+        }
+        clearUserSessionPrefs(clearLocalApiTokensForUserId = userId)
+        return Pair(true, null)
+    }
+
+    private suspend fun clearUserSessionPrefs(clearLocalApiTokensForUserId: String? = null) {
         context.dataStore.edit { prefs ->
             prefs.remove(USER_ID_KEY)
             prefs.remove(USERNAME_KEY)
@@ -720,7 +775,22 @@ class UserManager(
             prefs.remove(SUPABASE_USERNAME_KEY)
             prefs.remove(LOCAL_USER_ID_KEY)
             prefs.remove(LOCAL_USERNAME_KEY)
+            if (!clearLocalApiTokensForUserId.isNullOrBlank()) {
+                val current = try {
+                    prefs[LOCAL_API_TOKENS_KEY]?.let { tokenJson.decodeFromString<List<LocalApiToken>>(it) } ?: emptyList()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                prefs[LOCAL_API_TOKENS_KEY] = tokenJson.encodeToString(
+                    current.filterNot { it.userId == clearLocalApiTokensForUserId }
+                )
+            }
         }
+    }
+
+    suspend fun logout() {
+        supabaseLogService.logout()
+        clearUserSessionPrefs()
     }
 
     private fun hashApiToken(raw: String): String {

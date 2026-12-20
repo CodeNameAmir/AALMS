@@ -14,13 +14,13 @@ All commands and templates below use placeholder values—replace them with your
 3. Open **SQL Editor → New Query**.
 4. Copy the entire contents of [`supabase/schema.sql`](../supabase/schema.sql), paste it into the editor, and click **Run**.
    - The script is **idempotent** (safe to re-run).
-   - It enables `pgcrypto`, creates 9 tables (`users`, `lb_sessions`, `lb_email_otps`, `categories`, `tags`, `logs`, `log_tags`, `lb_api_tokens`, `lb_rate_limits`), enables RLS with zero open policies, revokes direct table privileges from `PUBLIC`, `anon`, and `authenticated`, installs 21 client-callable `lb_*` RPCs plus 3 `service_role`-only `lb_service_*` RPCs, and reloads the PostgREST schema cache (`NOTIFY pgrst, 'reload schema';`).
+   - It enables `pgcrypto`, creates 9 tables (`users`, `lb_sessions`, `lb_email_otps`, `categories`, `tags`, `logs`, `log_tags`, `lb_api_tokens`, `lb_rate_limits`), enables RLS with zero open policies, revokes direct table privileges from `PUBLIC`, `anon`, and `authenticated`, installs 22 client-callable `lb_*` RPCs plus 3 `service_role`-only provisioning RPCs, and reloads the PostgREST schema cache (`NOTIFY pgrst, 'reload schema';`).
 5. *(Optional)* Create an initial verified account without going through email OTP:
    - Open [`supabase/create_admin_user.sql`](../supabase/create_admin_user.sql).
    - Replace the placeholder username, email, and strong password.
    - Run it in the Supabase SQL Editor. It creates a verified user and seeds starter categories (`General`, `System`, `API`).
 
-> **Important:** Do **not** run `supabase/secure_rpc_setup.sql` or `supabase/enable_public_registration.sql` for a fresh setup. Those are legacy scripts for older client versions (`app_*` RPCs and `lb_register`). The current Android client calls only `lb_*` RPCs from `supabase/schema.sql` and the `public-auth` Edge Function.
+> **Note:** `supabase/schema.sql` is the single canonical SQL setup script. The current Android client calls only `lb_*` RPCs defined in `supabase/schema.sql` and the `public-auth` Edge Function.
 
 ---
 
@@ -45,8 +45,7 @@ supabase secrets set \
   RESEND_FROM_EMAIL="Logbook <noreply@yourdomain.com>" \
   TURNSTILE_ALLOWED_HOSTNAMES="localhost" \
   APP_NAME="Logbook" \
-  OTP_TTL_MINUTES="15" \
-  OTP_COOLDOWN_SECONDS="60"
+  OTP_TTL_MINUTES="10"
 ```
 
 - `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are injected automatically by Supabase into deployed Edge Functions (only specify them manually in local `supabase functions serve` testing).
@@ -148,9 +147,9 @@ Client headers: `apikey: <SUPABASE_KEY>`, `Content-Type: application/json` (no `
 
 ### Client-Callable PostgreSQL RPCs (`POST /rest/v1/rpc/<name>`)
 
-All 21 functions implemented in [`supabase/schema.sql`](../supabase/schema.sql) and callable by `anon`/`authenticated`:
+All 22 functions implemented in [`supabase/schema.sql`](../supabase/schema.sql) and callable by `anon`/`authenticated`:
 
-- **Auth & Session:** `lb_login`, `lb_verify_email`, `lb_me`, `lb_logout`, `lb_change_password`
+- **Auth & Session:** `lb_login`, `lb_verify_email`, `lb_me`, `lb_logout`, `lb_change_password`, `lb_delete_account`
 - **Workspace:** `lb_get_workspace`
 - **Categories:** `lb_create_category`, `lb_update_category`, `lb_delete_category`
 - **Tags:** `lb_create_or_get_tag`, `lb_update_tag`, `lb_delete_tag`
@@ -162,9 +161,9 @@ All 21 functions implemented in [`supabase/schema.sql`](../supabase/schema.sql) 
 
 Revoked from `PUBLIC`, `anon`, and `authenticated`; called exclusively by `public-auth`:
 
-- `lb_service_create_pending_user`
-- `lb_service_issue_email_otp`
-- `lb_service_clear_otp_cooldown`
+- `lb_register_pending_user(p_username, p_email, p_password, p_code_hash, p_ttl_minutes DEFAULT 10)`
+- `lb_issue_email_otp(p_email, p_code_hash, p_ttl_minutes DEFAULT 10)`
+- `lb_service_clear_otp_cooldown(p_email)`
 
 ---
 

@@ -87,6 +87,7 @@ fun ServerToolsScreen(
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var showAdminUsersDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(toastState?.id) {
         if (toastState != null) {
@@ -246,6 +247,27 @@ fun ServerToolsScreen(
 
     if (showPrivacyDialog) {
         PrivacyPolicyDialog(onDismiss = { showPrivacyDialog = false })
+    }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountDialog(
+            username = currentUsername ?: "account",
+            databaseMode = databaseMode,
+            onDismiss = { showDeleteAccountDialog = false },
+            onConfirm = { password, onError ->
+                viewModel.deleteAccount(
+                    currentPassword = password,
+                    filesDir = context.filesDir
+                ) { ok, err ->
+                    if (ok) {
+                        showDeleteAccountDialog = false
+                        Toast.makeText(context, "Account deleted permanently", Toast.LENGTH_SHORT).show()
+                    } else {
+                        onError(err ?: "Failed to delete account")
+                    }
+                }
+            }
+        )
     }
 
     Box(
@@ -940,7 +962,10 @@ fun ServerToolsScreen(
                             Surface(
                                 onClick = { viewModel.logout() },
                                 color = Color.Transparent,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("menu_logout")
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -952,11 +977,44 @@ fun ServerToolsScreen(
                                     Icon(
                                         imageVector = Icons.Default.Logout,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
                                         text = "Logout",
+                                        fontFamily = GeistFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+
+                            Surface(
+                                onClick = { showDeleteAccountDialog = true },
+                                color = Color.Transparent,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("menu_delete_account")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteForever,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Delete Account",
                                         fontFamily = GeistFontFamily,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 14.sp,

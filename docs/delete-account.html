@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Logbook — Account &amp; Data Deletion</title>
+  <style>
+    :root {
+      color-scheme: dark light;
+      --bg: #0f1115;
+      --card: #171a21;
+      --text: #e8ecf1;
+      --muted: #9aa4b2;
+      --border: #262b36;
+      --accent: #3b82f6;
+      --danger: #ef4444;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f8fa;
+        --card: #ffffff;
+        --text: #111827;
+        --muted: #4b5563;
+        --border: #e5e7eb;
+      }
+    }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding: 24px 16px;
+    }
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+    }
+    h1 { margin-top: 0; font-size: 1.5rem; }
+    h2 { margin-top: 24px; font-size: 1.1rem; }
+    p, li { color: var(--muted); }
+    strong { color: var(--text); }
+    a { color: var(--accent); }
+    .warning {
+      border-left: 3px solid var(--danger);
+      padding: 10px 14px;
+      background: rgba(239, 68, 68, 0.08);
+      border-radius: 8px;
+      margin: 16px 0;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 28px 0;
+    }
+    .rtl {
+      direction: rtl;
+      text-align: right;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Logbook — Account &amp; Data Deletion</h1>
+    <p>This page explains how to permanently delete your <strong>Logbook</strong> account and all associated data.</p>
+
+    <h2>Option 1: Delete directly inside the app (Recommended)</h2>
+    <ol>
+      <li>Open <strong>Logbook</strong> and sign in to your account (Local SQLite or Cloud).</li>
+      <li>Open the <strong>Tools / Settings</strong> screen.</li>
+      <li>Under <strong>Account &amp; Security</strong>, tap <strong>Delete Account</strong>.</li>
+      <li>Enter your current password and tap <strong>Delete Permanently</strong>.</li>
+    </ol>
+
+    <div class="warning">
+      <strong>Permanent Action:</strong> Deletion removes your user profile, logs, categories, tags, active sessions, API tokens, and local attachments immediately and cannot be undone.
+    </div>
+
+    <h2>Option 2: Request Cloud Account Deletion without the app</h2>
+    <p>If you no longer have the app installed, email <a href="mailto:support@yourdomain.com">support@yourdomain.com</a> from your registered email address with the subject <strong>“Logbook Account Deletion Request”</strong> and include your username. Cloud accounts and associated data are permanently deleted upon verification (typically within 7 days).</p>
+
+    <h2>Local-only data</h2>
+    <p>If you used <strong>Local SQLite Mode</strong> only, no account data is stored on our servers. Uninstalling Logbook or clearing app storage in Android Settings permanently deletes all local data.</p>
+
+    <hr />
+
+    <section class="rtl" lang="fa">
+      <h2>حذف حساب و داده‌ها در برنامه Logbook</h2>
+      <p>برای حذف دائمی حساب کاربری و تمام داده‌های آن در برنامه <strong>Logbook</strong>:</p>
+      <ol>
+        <li>برنامه <strong>Logbook</strong> را باز کرده و وارد حساب خود (لوکال یا ابری) شوید.</li>
+        <li>به بخش <strong>Tools / Settings</strong> بروید.</li>
+        <li>در قسمت <strong>Account &amp; Security</strong> گزینه <strong>Delete Account</strong> را بزنید.</li>
+        <li>رمزعبور فعلی را وارد کرده و روی <strong>Delete Permanently</strong> بزنید.</li>
+      </ol>
+      <p>اگر برنامه را حذف کرده‌اید، از ایمیل ثبت‌شده خود با موضوع <strong>Logbook Account Deletion Request</strong> به آدرس <a href="mailto:support@yourdomain.com">support@yourdomain.com</a> پیام دهید و نام کاربری خود را ذکر کنید.</p>
+    </section>
+  </main>
+</body>
+</html>

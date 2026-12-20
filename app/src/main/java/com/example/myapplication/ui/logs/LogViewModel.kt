@@ -269,6 +269,25 @@ class LogViewModel(
         }
     }
 
+    fun deleteAccount(
+        currentPassword: String,
+        filesDir: File? = null,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val uid = _userId.value ?: return@launch
+            val (ok, err) = withContext(Dispatchers.IO) {
+                userManager.deleteAccount(uid, currentPassword, filesDir)
+            }
+            if (ok) {
+                loadedSourceKey = null
+            }
+            withContext(Dispatchers.Main) {
+                onResult(ok, err)
+            }
+        }
+    }
+
     fun clearDatabaseSwitchError() {
         _databaseSwitchError.value = null
     }

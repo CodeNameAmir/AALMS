@@ -8,12 +8,12 @@ plugins {
 
 android {
     namespace = "com.example.myapplication"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.cna.logbook"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         val ciVersionCode = (providers.gradleProperty("versionCode").orNull
             ?: System.getenv("APP_VERSION_CODE"))
             ?.toIntOrNull()
@@ -165,12 +165,6 @@ dependencies {
     implementation(platform(libs.supabase.bom))
     implementation(libs.supabase.postgrest)
     implementation(libs.ktor.client.okhttp)
-    constraints {
-        implementation("androidx.browser:browser") {
-            version { strictly("1.8.0") }
-            because("androidx.browser:1.9.0 requires compileSdk 36 while project targets compileSdk 35")
-        }
-    }
 
     // BCrypt
     implementation(libs.jbcrypt)

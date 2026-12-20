@@ -84,6 +84,18 @@ data class LbChangePasswordResponse(
     @SerialName("user") val user: LbUserDto? = null
 )
 
+data class SupabaseDeleteAccountResult(
+    val success: Boolean,
+    val errorMessage: String? = null
+)
+
+@Serializable
+data class LbDeleteAccountResponse(
+    @SerialName("ok") val ok: Boolean = false,
+    @SerialName("code") val code: String? = null,
+    @SerialName("message") val message: String? = null
+)
+
 @Serializable
 data class LbCategoryDto(
     @SerialName("id") val id: String,
@@ -460,7 +472,7 @@ class SupabaseLogService(
         if (!isolated) _connectionStatus.value = SupabaseConnectionStatus.Checking
         val client = SupabaseManager.getClient()
         if (client == null) {
-            val msg = "Supabase is not configured. Set SUPABASE_KEY in Secrets panel."
+            val msg = "Cloud sync is not configured in this build."
             val status = SupabaseConnectionStatus.NotConfigured(msg)
             if (!isolated) {
                 _connectionStatus.value = status
@@ -576,7 +588,7 @@ class SupabaseLogService(
         persistToClientSession: Boolean = true
     ): SupabaseLoginResult {
         if (!configProvider.isConfigured()) {
-            return SupabaseLoginResult.Failure("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+            return SupabaseLoginResult.Failure("Cloud sync is not configured in this build.")
         }
         if (networkAvailabilityProvider?.invoke() == false) {
             return SupabaseLoginResult.Failure("No internet connection. Cannot reach Supabase server.")
@@ -653,7 +665,7 @@ class SupabaseLogService(
         turnstileToken: String
     ): SupabaseSignupResult {
         if (!configProvider.isConfigured()) {
-            return SupabaseSignupResult.Failure("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+            return SupabaseSignupResult.Failure("Cloud sync is not configured in this build.")
         }
         if (networkAvailabilityProvider?.invoke() == false) {
             return SupabaseSignupResult.Failure("No internet connection. Cannot reach Supabase server.")
@@ -746,7 +758,7 @@ class SupabaseLogService(
 
     suspend fun verifyEmailOtp(email: String, code: String): SupabaseVerifyEmailResult {
         if (!configProvider.isConfigured()) {
-            return SupabaseVerifyEmailResult.Failure("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+            return SupabaseVerifyEmailResult.Failure("Cloud sync is not configured in this build.")
         }
         if (networkAvailabilityProvider?.invoke() == false) {
             return SupabaseVerifyEmailResult.Failure("No internet connection. Cannot reach Supabase server.")
@@ -820,7 +832,7 @@ class SupabaseLogService(
 
     suspend fun resendVerificationOtp(email: String, turnstileToken: String): SupabaseResendOtpResult {
         if (!configProvider.isConfigured()) {
-            return SupabaseResendOtpResult.Failure("Supabase is not configured. Set SUPABASE_KEY in Secrets panel.")
+            return SupabaseResendOtpResult.Failure("Cloud sync is not configured in this build.")
         }
         if (networkAvailabilityProvider?.invoke() == false) {
             return SupabaseResendOtpResult.Failure("No internet connection. Cannot reach Supabase server.")
@@ -961,6 +973,80 @@ class SupabaseLogService(
         }
     }
 
+    suspend fun deleteAccount(currentPassword: String): SupabaseDeleteAccountResult {
+        if (!configProvider.isConfigured()) {
+            return SupabaseDeleteAccountResult(false, errorMessage = "Cloud sync is not configured in this build.")
+        }
+        if (networkAvailabilityProvider?.invoke() == false) {
+            return SupabaseDeleteAccountResult(false, errorMessage = "No internet connection. Cannot reach Supabase server.")
+        }
+        val token = getActiveToken()
+            ?: return SupabaseDeleteAccountResult(false, errorMessage = "Session expired. Please sign in again.")
+        if (currentPassword.isBlank()) {
+            return SupabaseDeleteAccountResult(false, errorMessage = "Enter your current password to confirm deletion.")
+        }
+        return try {
+            val baseUrl = configProvider.supabaseUrl().trimEnd('/')
+            val anonKey = configProvider.anonKey()
+            val payload = buildJsonObject {
+                put("p_token", token)
+                put("p_current_password", currentPassword)
+            }.toString()
+            val response = httpTransport.postJson(
+                url = "$baseUrl/rest/v1/rpc/lb_delete_account",
+                headers = rpcAuthHeaders(anonKey),
+                jsonBody = payload
+            )
+            when {
+                response.statusCode in 200..299 -> {
+                    val decoded = runCatching {
+                        authJson.decodeFromString<LbDeleteAccountResponse>(response.body)
+                    }.getOrNull()
+                    if (decoded?.ok == true) {
+                        val isolated = inIsolatedScope.get() == true
+                        if (!isolated) {
+                            sessionToken = null
+                            cachedWorkspace = null
+                        }
+                        SupabaseDeleteAccountResult(success = true)
+                    } else {
+                        val errMsg = decoded?.message?.takeIf { it.isNotBlank() }
+                            ?: "Could not verify password. Account was not deleted."
+                        SupabaseDeleteAccountResult(false, errorMessage = errMsg)
+                    }
+                }
+                response.statusCode == 404 -> {
+                    SupabaseDeleteAccountResult(
+                        false,
+                        errorMessage = "Cloud account deletion is not enabled on the server yet. Run the latest account deletion migration in Supabase."
+                    )
+                }
+                else -> {
+                    val errDto = runCatching {
+                        authJson.decodeFromString<PostgrestErrorDto>(response.body)
+                    }.getOrNull()
+                    if (errDto?.message?.contains("UNAUTHORIZED", ignoreCase = true) == true) {
+                        if (inIsolatedScope.get() != true && coroutineToken.get().isNullOrBlank()) {
+                            sessionToken = null
+                            cachedWorkspace = null
+                            sessionExpiredListener?.invoke()
+                        }
+                        SupabaseDeleteAccountResult(false, errorMessage = "Session expired. Please sign in again.")
+                    } else {
+                        SupabaseDeleteAccountResult(
+                            false,
+                            errorMessage = errDto?.message?.takeIf { it.isNotBlank() }
+                                ?: "Failed to delete cloud account (HTTP ${response.statusCode})."
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            safeLogError(tag, "lb_delete_account failed", e)
+            SupabaseDeleteAccountResult(false, errorMessage = formatSupabaseError(e, "lb_delete_account"))
+        }
+    }
+
     // Admin user listing & creation are intentionally NOT exposed in the CMS RPC API.
     suspend fun fetchUsers(): List<User> = emptyList()
 
@@ -998,7 +1084,7 @@ class SupabaseLogService(
     ): LbWorkspaceResponse? {
         val client = SupabaseManager.getClient()
         if (client == null) {
-            val msg = "Supabase is not configured. Set SUPABASE_KEY in Secrets panel."
+            val msg = "Cloud sync is not configured in this build."
             _workspaceError.value = msg
             _connectionStatus.value = SupabaseConnectionStatus.NotConfigured(msg)
             if (throwOnError) throw IllegalStateException(msg)

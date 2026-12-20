@@ -172,14 +172,13 @@ Set via `supabase secrets set ...` (or the Supabase Dashboard). **NEVER place an
 | Secret Name | Purpose | Required | Scope |
 | --- | --- | --- | --- |
 | `SUPABASE_URL` | Project URL (typically auto-injected by Supabase) | Yes | **Server-only** |
-| `SUPABASE_SERVICE_ROLE_KEY` | Privileged key used exclusively to call `lb_service_*` helper RPCs | Yes | **Server-only (NEVER in Android)** |
+| `SUPABASE_SERVICE_ROLE_KEY` | Privileged key used exclusively to call `lb_register_pending_user`, `lb_issue_email_otp`, and `lb_service_clear_otp_cooldown` RPCs | Yes | **Server-only (NEVER in Android)** |
 | `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile secret key for `siteverify` | Yes | **Server-only (NEVER in Android)** |
 | `RESEND_API_KEY` | API key for transactional email delivery (Resend template) | Yes | **Server-only (NEVER in Android)** |
 | `RESEND_FROM_EMAIL` | Verified sender identity (e.g. `Logbook <noreply@yourdomain.com>`) | Yes | **Server-only** |
 | `TURNSTILE_ALLOWED_HOSTNAMES` | Comma-separated expected Turnstile hostnames (e.g. `localhost`) | Optional (recommended) | **Server-only** |
 | `APP_NAME` | Display name in email subject/body (default: `Logbook`) | Optional | **Server-only** |
-| `OTP_TTL_MINUTES` | Verification code lifetime in minutes (default: `15`, clamped `5..60`) | Optional | **Server-only** |
-| `OTP_COOLDOWN_SECONDS` | Minimum wait between OTP sends (default: `60`, clamped `30..600`) | Optional | **Server-only** |
+| `OTP_TTL_MINUTES` | Verification code lifetime in minutes (default: `10`, clamped `5..60`) | Optional | **Server-only** |
 | `ALLOWED_ORIGINS` | Comma-separated browser CORS origins (omitted by default) | Optional | **Server-only** |
 
 ---
@@ -262,16 +261,12 @@ Key safeguards verified directly in this codebase:
 │   ├── schema.sql                             # Complete runnable PostgreSQL/Supabase setup (recommended)
 │   ├── create_admin_user.sql                  # Optional script to seed an initial verified account
 │   ├── config.toml                            # Edge Function config (`verify_jwt = false` for public-auth)
-│   ├── functions/public-auth/index.ts         # Deno/TypeScript Edge Function template
-│   ├── secure_rpc_setup.sql                   # Legacy `app_*` RPC script (unused by current client)
-│   └── enable_public_registration.sql         # Legacy `lb_register` script (unused by current client)
+│   └── functions/public-auth/index.ts         # Deno/TypeScript Edge Function template
 ├── .github/workflows/release.yml              # Signed APK/AAB release CI/CD
 ├── .env.example                               # Sanitized client config template
 ├── PRIVACY_POLICY.md                          # App privacy policy
 └── LICENSE                                    # License file
 ```
-
-> **Legacy SQL notice:** `supabase/secure_rpc_setup.sql` and `supabase/enable_public_registration.sql` are kept for historical reference only. The current Android client uses the `lb_*` RPCs and `public-auth` Edge Function defined in [`supabase/schema.sql`](supabase/schema.sql) and [`supabase/functions/public-auth/index.ts`](supabase/functions/public-auth/index.ts).
 
 ---
 

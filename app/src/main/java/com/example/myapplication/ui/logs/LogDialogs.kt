@@ -313,7 +313,7 @@ fun DatabaseSourceDialog(
                         if (supabaseConfigured) {
                             "Checking Supabase connection..." to MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
-                            "Set SUPABASE_KEY in Secrets panel" to MaterialTheme.colorScheme.error
+                            "Cloud sync is not configured in this build" to MaterialTheme.colorScheme.error
                         }
                     }
                 }
@@ -872,6 +872,119 @@ fun ChangePasswordDialog(
                 TextButton(onClick = onDismiss) {
                     Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface
+    )
+}
+
+@Composable
+fun DeleteAccountDialog(
+    username: String,
+    databaseMode: DatabaseMode,
+    onDismiss: () -> Unit,
+    onConfirm: (currentPassword: String, onError: (String) -> Unit) -> Unit
+) {
+    var currentPassword by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isDeleting by remember { mutableStateOf(false) }
+
+    val scopeText = if (databaseMode == DatabaseMode.SUPABASE) {
+        "This permanently deletes your cloud account ($username) and all synced logs, categories, tags, sessions, and API tokens from Supabase. This action cannot be undone."
+    } else {
+        "This permanently deletes your local account ($username) and all local logs, categories, tags, attachments, and API tokens from this device. This action cannot be undone."
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isDeleting) onDismiss() },
+        shape = RoundedCornerShape(20.dp),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.DeleteForever,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Delete Account",
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = scopeText,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = currentPassword,
+                    onValueChange = {
+                        currentPassword = it
+                        errorMessage = null
+                    },
+                    label = { Text("Confirm Current Password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    enabled = !isDeleting,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("delete_account_password_input"),
+                    colors = obsidianDialogFieldColors()
+                )
+                errorMessage?.let { err ->
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (currentPassword.isBlank()) {
+                        errorMessage = "Enter your current password to confirm."
+                        return@Button
+                    }
+                    isDeleting = true
+                    onConfirm(currentPassword) { msg ->
+                        isDeleting = false
+                        errorMessage = msg
+                    }
+                },
+                enabled = !isDeleting,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("confirm_delete_account_button")
+            ) {
+                Text(if (isDeleting) "Deleting..." else "Delete Permanently")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isDeleting,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("cancel_delete_account_button")
+            ) {
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,

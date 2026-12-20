@@ -34,6 +34,40 @@ interface LogDao {
     @Update
     suspend fun updateUser(user: User)
 
+    @Query("SELECT file_path FROM log_attachments WHERE user_id = :userId")
+    suspend fun getAllAttachmentPathsForUser(userId: String): List<String>
+
+    @Query("SELECT attachment_path FROM logs WHERE user_id = :userId AND attachment_path IS NOT NULL AND TRIM(attachment_path) != ''")
+    suspend fun getAllLegacyAttachmentPathsForUser(userId: String): List<String>
+
+    @Query("DELETE FROM log_attachments WHERE user_id = :userId")
+    suspend fun deleteAllAttachmentsForUser(userId: String)
+
+    @Query("DELETE FROM log_tags WHERE user_id = :userId")
+    suspend fun deleteAllLogTagsForUser(userId: String)
+
+    @Query("DELETE FROM logs WHERE user_id = :userId")
+    suspend fun deleteAllLogsForUser(userId: String)
+
+    @Query("DELETE FROM tags WHERE user_id = :userId")
+    suspend fun deleteAllTagsForUser(userId: String)
+
+    @Query("DELETE FROM categories WHERE user_id = :userId")
+    suspend fun deleteAllCategoriesForUser(userId: String)
+
+    @Query("DELETE FROM users WHERE id = :userId")
+    suspend fun deleteUserById(userId: String)
+
+    @Transaction
+    suspend fun deleteUserAndData(userId: String) {
+        deleteAllAttachmentsForUser(userId)
+        deleteAllLogTagsForUser(userId)
+        deleteAllLogsForUser(userId)
+        deleteAllTagsForUser(userId)
+        deleteAllCategoriesForUser(userId)
+        deleteUserById(userId)
+    }
+
     // --- Categories ---
     @Query("SELECT * FROM categories WHERE user_id = :userId ORDER BY name ASC")
     fun getAllCategories(userId: String): Flow<List<Category>>

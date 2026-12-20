@@ -16,10 +16,13 @@
 -- 3. Strict per-user isolation: every workspace RPC derives `user_id` strictly
 --    from the verified session token in `public.lb_sessions` (never from client
 --    parameters) and rejects unverified emails or pending forced password resets.
--- 4. Password hashing and OTP verification happen exclusively inside PostgreSQL
---    via `pgcrypto` salted BCrypt (`extensions.crypt` / `gen_salt('bf', 10)`).
---    Password hashes, OTP hashes, and raw API token hashes never leave the DB.
--- 5. Privileged account-provisioning helper RPCs (`lb_service_*`) are locked
+-- 4. Password hashing uses PostgreSQL `pgcrypto` salted BCrypt
+--    (`extensions.crypt` / `gen_salt('bf', 10)`). Email OTPs are stored as
+--    64-char lowercase SHA-256 hex digests (`code_hash`) and verified with
+--    constant-time comparison. Password hashes, OTP hashes, and raw API token
+--    hashes never leave the DB.
+-- 5. Privileged account-provisioning helper RPCs (`lb_register_pending_user`,
+--    `lb_issue_email_otp`, `lb_service_clear_otp_cooldown`) are locked
 --    exclusively to `service_role` for use by the `public-auth` Edge Function.
 -- 6. Built-in PostgreSQL rate limiting (`public.lb_rate_limits`) protects login,
 --    OTP verification, and signup flows against brute-force/flooding.
@@ -71,13 +74,34 @@ CREATE INDEX IF NOT EXISTS idx_lb_sessions_expires_at ON public.lb_sessions(expi
 CREATE TABLE IF NOT EXISTS public.lb_email_otps (
   user_id uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
   email text NOT NULL,
-  otp_hash text NOT NULL,
+  code_hash text NOT NULL,
   attempts integer NOT NULL DEFAULT 0,
   max_attempts integer NOT NULL DEFAULT 5,
   expires_at timestamp with time zone NOT NULL,
   last_sent_at timestamp with time zone NOT NULL DEFAULT now(),
   created_at timestamp with time zone NOT NULL DEFAULT now()
 );
+
+-- Idempotent migration from earlier `otp_hash` column name to `code_hash`
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'lb_email_otps'
+      AND column_name = 'otp_hash'
+  ) AND NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'lb_email_otps'
+      AND column_name = 'code_hash'
+  ) THEN
+    ALTER TABLE public.lb_email_otps RENAME COLUMN otp_hash TO code_hash;
+  END IF;
+END;
+$$;
 
 CREATE INDEX IF NOT EXISTS idx_lb_email_otps_email_lower
   ON public.lb_email_otps (lower(email));
@@ -188,6 +212,35 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public, extensions
 AS $$
   SELECT encode(extensions.digest(convert_to(COALESCE(p_input, ''), 'UTF8'), 'sha256'), 'hex');
+$$;
+
+-- Constant-time byte comparison to prevent timing side channels on hash checks
+CREATE OR REPLACE FUNCTION public._lb_constant_time_eq(p_a text, p_b text)
+RETURNS boolean
+LANGUAGE plpgsql
+IMMUTABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public, extensions
+AS $$
+DECLARE
+  v_a bytea := convert_to(COALESCE(p_a, ''), 'UTF8');
+  v_b bytea := convert_to(COALESCE(p_b, ''), 'UTF8');
+  v_len_a integer := octet_length(v_a);
+  v_len_b integer := octet_length(v_b);
+  v_diff integer := v_len_a # v_len_b;
+  v_i integer;
+BEGIN
+  IF v_len_a = 0 AND v_len_b = 0 THEN
+    RETURN true;
+  END IF;
+  FOR v_i IN 0..(GREATEST(v_len_a, v_len_b) - 1) LOOP
+    v_diff := v_diff | (
+      (CASE WHEN v_i < v_len_a THEN get_byte(v_a, v_i) ELSE 0 END) #
+      (CASE WHEN v_i < v_len_b THEN get_byte(v_b, v_i) ELSE 0 END)
+    );
+  END LOOP;
+  RETURN v_diff = 0;
+END;
 $$;
 
 -- Extract best-effort client IP from PostgREST request headers for rate limiting
@@ -478,6 +531,7 @@ $$;
 
 -- Lock down ALL internal helpers
 REVOKE ALL ON FUNCTION public._lb_sha256_hex(text) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public._lb_constant_time_eq(text, text) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public._lb_client_ip() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public._lb_check_rate_limit(text, integer, interval) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public._lb_verify_password(text, text) FROM PUBLIC, anon, authenticated, service_role;
@@ -491,15 +545,18 @@ REVOKE ALL ON FUNCTION public._lb_seed_user_defaults(uuid) FROM PUBLIC, anon, au
 -- 5. Privileged Helper RPCs (service_role ONLY — called by `public-auth` Edge Function)
 -- -----------------------------------------------------------------------------
 
--- Create an unverified user and store a BCrypt-hashed 6-digit OTP atomically.
--- Returns structured JSON status so the Edge Function can map exact HTTP codes.
-CREATE OR REPLACE FUNCTION public.lb_service_create_pending_user(
-  p_email text,
+-- Drop superseded overloads so PostgREST resolves only the canonical signatures
+DROP FUNCTION IF EXISTS public.lb_register_pending_user(text, text, text, text, integer, integer);
+DROP FUNCTION IF EXISTS public.lb_issue_email_otp(text, text, integer, integer);
+
+-- Create an unverified user and store a SHA-256 OTP hash atomically.
+-- Enforces a 60-second internal resend cooldown without extra caller parameters.
+CREATE OR REPLACE FUNCTION public.lb_register_pending_user(
   p_username text,
+  p_email text,
   p_password text,
-  p_otp_code text,
-  p_otp_ttl_minutes integer DEFAULT 15,
-  p_otp_cooldown_seconds integer DEFAULT 60
+  p_code_hash text,
+  p_ttl_minutes integer DEFAULT 10
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -507,8 +564,11 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public, extensions
 AS $$
 DECLARE
-  v_email text := lower(trim(COALESCE(p_email, '')));
   v_username text := trim(COALESCE(p_username, ''));
+  v_email text := lower(trim(COALESCE(p_email, '')));
+  v_code_hash text := lower(trim(COALESCE(p_code_hash, '')));
+  v_ttl_minutes integer := LEAST(GREATEST(COALESCE(p_ttl_minutes, 10), 1), 60);
+  v_cooldown_seconds integer := 60;
   v_existing_email public.users%ROWTYPE;
   v_existing_user public.users%ROWTYPE;
   v_existing_otp public.lb_email_otps%ROWTYPE;
@@ -527,8 +587,8 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'code', 'INVALID_PASSWORD', 'message', 'Password must be between 6 and 128 characters.');
   END IF;
 
-  IF COALESCE(p_otp_code, '') !~ '^[0-9]{6}$' THEN
-    RETURN jsonb_build_object('ok', false, 'code', 'INVALID_OTP', 'message', 'OTP code must be 6 digits.');
+  IF v_code_hash !~ '^[0-9a-f]{64}$' THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'INVALID_OTP_HASH', 'message', 'OTP hash must be a 64-character lowercase SHA-256 hex digest.');
   END IF;
 
   PERFORM pg_advisory_xact_lock(hashtext('lb_signup_email:' || v_email));
@@ -544,26 +604,27 @@ BEGIN
       );
     END IF;
 
-    -- Refresh pending OTP only if cooldown elapsed
+    -- Refresh pending OTP only if the internal 60-second cooldown has elapsed
     SELECT * INTO v_existing_otp FROM public.lb_email_otps WHERE user_id = v_existing_email.id LIMIT 1;
-    IF FOUND AND v_existing_otp.last_sent_at + make_interval(secs => GREATEST(p_otp_cooldown_seconds, 1)) > now() THEN
+    IF FOUND AND v_existing_otp.last_sent_at + make_interval(secs => v_cooldown_seconds) > now() THEN
       RETURN jsonb_build_object(
         'ok', false,
         'code', 'EMAIL_PENDING_VERIFICATION',
         'verification_pending', true,
         'email', v_email,
         'username', v_existing_email.username,
-        'should_send_email', false,
+        'should_send', false,
+        'expires_at', v_existing_otp.expires_at,
         'message', 'This email already has a pending verification. Enter your verification code or resend a new one.'
       );
     END IF;
 
-    v_expires_at := now() + make_interval(mins => GREATEST(p_otp_ttl_minutes, 1));
-    INSERT INTO public.lb_email_otps (user_id, email, otp_hash, attempts, max_attempts, expires_at, last_sent_at)
+    v_expires_at := now() + make_interval(mins => v_ttl_minutes);
+    INSERT INTO public.lb_email_otps (user_id, email, code_hash, attempts, max_attempts, expires_at, last_sent_at)
     VALUES (
       v_existing_email.id,
       v_email,
-      extensions.crypt(p_otp_code, extensions.gen_salt('bf', 8)),
+      v_code_hash,
       0,
       5,
       v_expires_at,
@@ -571,7 +632,7 @@ BEGIN
     )
     ON CONFLICT (user_id) DO UPDATE
     SET email = EXCLUDED.email,
-        otp_hash = EXCLUDED.otp_hash,
+        code_hash = EXCLUDED.code_hash,
         attempts = 0,
         expires_at = EXCLUDED.expires_at,
         last_sent_at = now();
@@ -582,7 +643,8 @@ BEGIN
       'verification_pending', true,
       'email', v_email,
       'username', v_existing_email.username,
-      'should_send_email', true,
+      'should_send', true,
+      'expires_at', v_expires_at,
       'message', 'This email already has a pending verification. Enter the code sent to your email.'
     );
   END IF;
@@ -606,12 +668,12 @@ BEGIN
   )
   RETURNING id INTO v_new_user_id;
 
-  v_expires_at := now() + make_interval(mins => GREATEST(p_otp_ttl_minutes, 1));
-  INSERT INTO public.lb_email_otps (user_id, email, otp_hash, attempts, max_attempts, expires_at, last_sent_at)
+  v_expires_at := now() + make_interval(mins => v_ttl_minutes);
+  INSERT INTO public.lb_email_otps (user_id, email, code_hash, attempts, max_attempts, expires_at, last_sent_at)
   VALUES (
     v_new_user_id,
     v_email,
-    extensions.crypt(p_otp_code, extensions.gen_salt('bf', 8)),
+    v_code_hash,
     0,
     5,
     v_expires_at,
@@ -622,21 +684,21 @@ BEGIN
     'ok', true,
     'code', 'VERIFICATION_REQUIRED',
     'verification_pending', true,
-    'should_send_email', true,
+    'should_send', true,
     'user_id', v_new_user_id,
     'email', v_email,
     'username', v_username,
+    'expires_at', v_expires_at,
     'message', 'Account created. Enter the 6-digit code sent to ' || v_email || '.'
   );
 END;
 $$;
 
--- Issue a fresh 6-digit OTP for an existing unverified account (enforces cooldown)
-CREATE OR REPLACE FUNCTION public.lb_service_issue_email_otp(
+-- Issue a fresh SHA-256 OTP hash for an existing unverified account (internal 60s cooldown)
+CREATE OR REPLACE FUNCTION public.lb_issue_email_otp(
   p_email text,
-  p_otp_code text,
-  p_otp_ttl_minutes integer DEFAULT 15,
-  p_otp_cooldown_seconds integer DEFAULT 60
+  p_code_hash text,
+  p_ttl_minutes integer DEFAULT 10
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -645,26 +707,41 @@ SET search_path = pg_catalog, public, extensions
 AS $$
 DECLARE
   v_email text := lower(trim(COALESCE(p_email, '')));
+  v_code_hash text := lower(trim(COALESCE(p_code_hash, '')));
+  v_ttl_minutes integer := LEAST(GREATEST(COALESCE(p_ttl_minutes, 10), 1), 60);
+  v_cooldown_seconds integer := 60;
   v_user public.users%ROWTYPE;
   v_existing_otp public.lb_email_otps%ROWTYPE;
   v_remaining_secs integer;
   v_expires_at timestamp with time zone;
 BEGIN
   IF v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN
-    RETURN jsonb_build_object('ok', false, 'code', 'INVALID_EMAIL', 'message', 'Please enter a valid email address.');
+    RETURN jsonb_build_object(
+      'ok', false,
+      'should_send', false,
+      'code', 'INVALID_EMAIL',
+      'message', 'Please enter a valid email address.'
+    );
   END IF;
 
-  IF COALESCE(p_otp_code, '') !~ '^[0-9]{6}$' THEN
-    RETURN jsonb_build_object('ok', false, 'code', 'INVALID_OTP', 'message', 'OTP code must be 6 digits.');
+  IF v_code_hash !~ '^[0-9a-f]{64}$' THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'should_send', false,
+      'code', 'INVALID_OTP_HASH',
+      'message', 'OTP hash must be a 64-character lowercase SHA-256 hex digest.'
+    );
   END IF;
 
   SELECT * INTO v_user FROM public.users WHERE lower(email) = v_email LIMIT 1;
   IF NOT FOUND OR v_user.email_verified THEN
-    -- Non-enumerating: tell Edge Function not to send an email, client sees generic 200 OK
+    -- Non-enumerating: do not leak account existence or verification status
     RETURN jsonb_build_object(
       'ok', true,
-      'account_found', false,
-      'should_send_email', false
+      'should_send', false,
+      'username', NULL,
+      'email', v_email,
+      'expires_at', NULL
     );
   END IF;
 
@@ -672,12 +749,13 @@ BEGIN
   IF FOUND THEN
     v_remaining_secs := ceil(
       extract(epoch FROM (
-        (v_existing_otp.last_sent_at + make_interval(secs => GREATEST(p_otp_cooldown_seconds, 1))) - now()
+        (v_existing_otp.last_sent_at + make_interval(secs => v_cooldown_seconds)) - now()
       ))
     )::integer;
     IF v_remaining_secs > 0 THEN
       RETURN jsonb_build_object(
         'ok', false,
+        'should_send', false,
         'code', 'OTP_COOLDOWN',
         'retry_after_seconds', v_remaining_secs,
         'message', 'Please wait ' || v_remaining_secs || ' seconds before requesting another code.'
@@ -685,12 +763,12 @@ BEGIN
     END IF;
   END IF;
 
-  v_expires_at := now() + make_interval(mins => GREATEST(p_otp_ttl_minutes, 1));
-  INSERT INTO public.lb_email_otps (user_id, email, otp_hash, attempts, max_attempts, expires_at, last_sent_at)
+  v_expires_at := now() + make_interval(mins => v_ttl_minutes);
+  INSERT INTO public.lb_email_otps (user_id, email, code_hash, attempts, max_attempts, expires_at, last_sent_at)
   VALUES (
     v_user.id,
     v_email,
-    extensions.crypt(p_otp_code, extensions.gen_salt('bf', 8)),
+    v_code_hash,
     0,
     5,
     v_expires_at,
@@ -698,17 +776,17 @@ BEGIN
   )
   ON CONFLICT (user_id) DO UPDATE
   SET email = EXCLUDED.email,
-      otp_hash = EXCLUDED.otp_hash,
+      code_hash = EXCLUDED.code_hash,
       attempts = 0,
       expires_at = EXCLUDED.expires_at,
       last_sent_at = now();
 
   RETURN jsonb_build_object(
     'ok', true,
-    'account_found', true,
-    'should_send_email', true,
+    'should_send', true,
     'username', v_user.username,
-    'email', v_email
+    'email', v_email,
+    'expires_at', v_expires_at
   );
 END;
 $$;
@@ -727,12 +805,12 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.lb_service_create_pending_user(text, text, text, text, integer, integer) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.lb_service_issue_email_otp(text, text, integer, integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.lb_register_pending_user(text, text, text, text, integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.lb_issue_email_otp(text, text, integer) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.lb_service_clear_otp_cooldown(text) FROM PUBLIC, anon, authenticated;
 
-GRANT EXECUTE ON FUNCTION public.lb_service_create_pending_user(text, text, text, text, integer, integer) TO service_role;
-GRANT EXECUTE ON FUNCTION public.lb_service_issue_email_otp(text, text, integer, integer) TO service_role;
+GRANT EXECUTE ON FUNCTION public.lb_register_pending_user(text, text, text, text, integer) TO service_role;
+GRANT EXECUTE ON FUNCTION public.lb_issue_email_otp(text, text, integer) TO service_role;
 GRANT EXECUTE ON FUNCTION public.lb_service_clear_otp_cooldown(text) TO service_role;
 
 -- -----------------------------------------------------------------------------
@@ -795,7 +873,7 @@ BEGIN
 END;
 $$;
 
--- Verify 6-digit email OTP
+-- Verify 6-digit email OTP against stored lowercase SHA-256 hex `code_hash`
 CREATE OR REPLACE FUNCTION public.lb_verify_email(p_email text, p_code text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -805,6 +883,7 @@ AS $$
 DECLARE
   v_email text := lower(trim(COALESCE(p_email, '')));
   v_code text := trim(COALESCE(p_code, ''));
+  v_code_hash text;
   v_ip text := public._lb_client_ip();
   v_user public.users%ROWTYPE;
   v_otp public.lb_email_otps%ROWTYPE;
@@ -839,6 +918,7 @@ BEGIN
     RETURN jsonb_build_object(
       'ok', true,
       'verified', true,
+      'code', 'ALREADY_VERIFIED',
       'message', 'Email verified! You can now sign in.'
     );
   END IF;
@@ -871,7 +951,8 @@ BEGIN
     );
   END IF;
 
-  IF extensions.crypt(v_code, v_otp.otp_hash) <> v_otp.otp_hash THEN
+  v_code_hash := encode(extensions.digest(convert_to(v_code, 'UTF8'), 'sha256'), 'hex');
+  IF NOT public._lb_constant_time_eq(v_code_hash, lower(v_otp.code_hash)) THEN
     UPDATE public.lb_email_otps SET attempts = attempts + 1 WHERE user_id = v_user.id;
     IF v_otp.attempts + 1 >= v_otp.max_attempts THEN
       RETURN jsonb_build_object(
@@ -901,6 +982,7 @@ BEGIN
   RETURN jsonb_build_object(
     'ok', true,
     'verified', true,
+    'code', 'EMAIL_VERIFIED',
     'message', 'Email verified successfully. You may now sign in.'
   );
 END;
@@ -982,6 +1064,46 @@ BEGIN
       'username', v_user.username,
       'must_change_password', false
     )
+  );
+END;
+$$;
+
+-- Permanently delete the authenticated user's account and all cascading data
+CREATE OR REPLACE FUNCTION public.lb_delete_account(
+  p_token text,
+  p_current_password text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, extensions
+AS $$
+DECLARE
+  v_user public.users%ROWTYPE;
+BEGIN
+  v_user := public._lb_require_session(p_token, false);
+
+  IF p_current_password IS NULL OR length(p_current_password) = 0 THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'code', 'INVALID_PASSWORD',
+      'message', 'Current password is required.'
+    );
+  END IF;
+
+  IF NOT public._lb_verify_password(p_current_password, v_user.password_hash) THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'code', 'INVALID_PASSWORD',
+      'message', 'Current password is incorrect.'
+    );
+  END IF;
+
+  DELETE FROM public.users WHERE id = v_user.id;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'message', 'Account permanently deleted.'
   );
 END;
 $$;
@@ -1692,6 +1814,7 @@ REVOKE ALL ON FUNCTION
   public.lb_me(text),
   public.lb_logout(text),
   public.lb_change_password(text, text, text),
+  public.lb_delete_account(text, text),
   public.lb_get_workspace(text, integer, integer),
   public.lb_create_category(text, text, text),
   public.lb_update_category(text, uuid, text, text),
@@ -1716,6 +1839,7 @@ GRANT EXECUTE ON FUNCTION
   public.lb_me(text),
   public.lb_logout(text),
   public.lb_change_password(text, text, text),
+  public.lb_delete_account(text, text),
   public.lb_get_workspace(text, integer, integer),
   public.lb_create_category(text, text, text),
   public.lb_update_category(text, uuid, text, text),

@@ -38,7 +38,7 @@ object SupabaseManager {
 
     fun getClient(): SupabaseClient? {
         if (!isConfigured()) {
-            Log.w(TAG, "Supabase is not configured; set SUPABASE_KEY in Secrets panel.")
+            Log.w(TAG, "Cloud sync is not configured in this build.")
             return null
         }
         return _client ?: synchronized(this) {
