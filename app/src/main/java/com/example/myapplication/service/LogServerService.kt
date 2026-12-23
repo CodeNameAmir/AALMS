@@ -976,12 +976,7 @@ class LogServerService : Service() {
                                         return@post
                                     }
 
-                                    val localUser = logDao.getUserByUsername(username)
-                                        ?: if (username != username.lowercase()) {
-                                            logDao.getUserByUsername(username.lowercase())
-                                        } else {
-                                            null
-                                        }
+                                    val localUser = logDao.getLocalUserByUsernameIgnoreCase(username)
                                     if (localUser != null && PasswordUtils.checkPassword(password, localUser.passwordHash)) {
                                         seedLocalDefaultsIfEmpty(localUser.id)
                                         loginRateLimiter.reset(clientKey)
@@ -1060,26 +1055,18 @@ class LogServerService : Service() {
                                         return@post
                                     }
 
-                                    val existing = logDao.getUserByUsername(username)
-                                        ?: if (username != username.lowercase()) {
-                                            logDao.getUserByUsername(username.lowercase())
-                                        } else {
-                                            null
-                                        }
-                                    if (existing != null) {
+                                    val newUser = logDao.createLocalUserHandlingLegacyMirror(
+                                        username = username,
+                                        passwordHash = PasswordUtils.hashPassword(password),
+                                        mustChangePassword = false
+                                    )
+                                    if (newUser == null) {
                                         call.respond(
                                             HttpStatusCode.Conflict,
                                             ErrorResponse("Username \"$username\" already exists")
                                         )
                                         return@post
                                     }
-
-                                    val newUser = User(
-                                        username = username,
-                                        passwordHash = PasswordUtils.hashPassword(password),
-                                        mustChangePassword = false
-                                    )
-                                    logDao.insertUser(newUser)
                                     seedLocalDefaultsIfEmpty(newUser.id)
                                     call.sessions.set(
                                         WebSession(
@@ -1591,17 +1578,15 @@ class LogServerService : Service() {
                                         )
                                         return@post
                                     }
-                                    if (logDao.getUserByUsername(cleanUsername) != null) {
-                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Username \"$cleanUsername\" already exists."))
-                                        return@post
-                                    }
-                                    val newUser = User(
-                                        id = UUID.randomUUID().toString(),
+                                    val newUser = logDao.createLocalUserHandlingLegacyMirror(
                                         username = cleanUsername,
                                         passwordHash = PasswordUtils.hashPassword(req.password),
                                         mustChangePassword = req.must_change_password
                                     )
-                                    logDao.insertUser(newUser)
+                                    if (newUser == null) {
+                                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Username \"$cleanUsername\" already exists."))
+                                        return@post
+                                    }
                                     seedLocalDefaultsIfEmpty(newUser.id)
                                     call.respond(
                                         HttpStatusCode.Created,

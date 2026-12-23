@@ -127,6 +127,10 @@ fun LogManagerApp(
             navController.navigate("login") {
                 popUpTo(0) { inclusive = true }
             }
+        } else if (navController.currentDestination?.route == "login") {
+            navController.navigate("logs") {
+                popUpTo("login") { inclusive = true }
+            }
         }
     }
 

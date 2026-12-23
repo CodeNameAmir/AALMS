@@ -151,11 +151,15 @@ class AuthViewModel(
             _authStep.value = AuthScreenStep.SIGN_IN
 
             val targetProvider = provider ?: cloudProvider.value
-            if (provider != null && provider != cloudProvider.value) {
-                userManager.setCloudProvider(provider)
-            }
-            if (mode != databaseMode.value) {
-                userManager.setDatabaseMode(mode)
+            if (mode == DatabaseMode.LOCAL) {
+                if (mode != databaseMode.value) {
+                    userManager.setDatabaseMode(DatabaseMode.LOCAL)
+                }
+                _hasLocalUsers.value = userManager.hasAnyLocalUsers()
+            } else if (provider != null && (provider != cloudProvider.value || mode != databaseMode.value)) {
+                userManager.switchToCloudProvider(targetProvider)
+            } else if (mode != databaseMode.value) {
+                userManager.setDatabaseMode(DatabaseMode.SUPABASE)
             }
             _error.value = if (mode == DatabaseMode.SUPABASE && !userManager.isInternetAvailable()) {
                 "No internet connection. Cannot reach ${targetProvider.shortLabel} server."

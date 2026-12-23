@@ -377,9 +377,19 @@ class LogViewModel(
     ) {
         viewModelScope.launch {
             if (mode == DatabaseMode.LOCAL) {
+                _isSwitchingDatabase.value = true
                 _databaseSwitchError.value = null
-                repository.switchDatabaseMode(DatabaseMode.LOCAL)
-                withContext(Dispatchers.Main) { onResult(true, null) }
+                try {
+                    loadedSourceKey = null
+                    repository.switchDatabaseMode(DatabaseMode.LOCAL)
+                    withContext(Dispatchers.Main) { onResult(true, null) }
+                } catch (e: Exception) {
+                    val msg = e.localizedMessage ?: "Failed to switch to Local SQLite."
+                    _databaseSwitchError.value = msg
+                    withContext(Dispatchers.Main) { onResult(false, msg) }
+                } finally {
+                    _isSwitchingDatabase.value = false
+                }
                 return@launch
             }
 
@@ -387,13 +397,33 @@ class LogViewModel(
             _databaseSwitchError.value = null
             try {
                 val targetProvider = provider ?: cloudProvider.value
-                if (provider != null && provider != cloudProvider.value) {
-                    loadedSourceKey = null
-                    userManager.setCloudProvider(provider)
+                val previousMode = databaseMode.value
+                val previousProvider = cloudProvider.value
+
+                if (!userManager.isCloudProviderConfigured(targetProvider)) {
+                    val msg = "${targetProvider.label} is not configured."
+                    _databaseSwitchError.value = msg
+                    withContext(Dispatchers.Main) { onResult(false, msg) }
+                    return@launch
                 }
+
+                val hasSavedSession = userManager.hasSavedCloudSession(targetProvider)
+                if (!hasSavedSession) {
+                    loadedSourceKey = null
+                    userManager.switchToCloudProvider(targetProvider)
+                    val msg = "No active ${targetProvider.shortLabel} session. Sign in with ${targetProvider.shortLabel} to connect."
+                    _databaseSwitchError.value = msg
+                    withContext(Dispatchers.Main) { onResult(false, msg) }
+                    return@launch
+                }
+
+                if (targetProvider != previousProvider || previousMode != DatabaseMode.SUPABASE) {
+                    loadedSourceKey = null
+                    userManager.switchToCloudProvider(targetProvider)
+                }
+
                 when (val status = repository.testSupabaseConnection()) {
                     is SupabaseConnectionStatus.Connected -> {
-                        repository.switchDatabaseMode(DatabaseMode.SUPABASE)
                         repository.refreshSupabaseWorkspace()
                         withContext(Dispatchers.Main) { onResult(true, null) }
                     }
@@ -415,6 +445,10 @@ class LogViewModel(
                         withContext(Dispatchers.Main) { onResult(false, msg) }
                     }
                 }
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Failed to switch database mode."
+                _databaseSwitchError.value = msg
+                withContext(Dispatchers.Main) { onResult(false, msg) }
             } finally {
                 _isSwitchingDatabase.value = false
             }

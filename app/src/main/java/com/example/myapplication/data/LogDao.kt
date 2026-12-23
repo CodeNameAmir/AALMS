@@ -16,23 +16,90 @@ interface LogDao {
     @Query("SELECT * FROM users WHERE username = :username LIMIT 1")
     suspend fun getUserByUsername(username: String): User?
 
+    @Query("SELECT * FROM users WHERE LOWER(username) = LOWER(:username) AND TRIM(password_hash) != '' LIMIT 1")
+    suspend fun getLocalUserByUsernameIgnoreCase(username: String): User?
+
+    @Query("SELECT * FROM users WHERE LOWER(username) = LOWER(:username) AND TRIM(password_hash) = '' LIMIT 1")
+    suspend fun getCloudMirrorUserByUsernameIgnoreCase(username: String): User?
+
     @Query("SELECT * FROM users WHERE id = :id LIMIT 1")
     suspend fun getUserById(id: String): User?
+
+    @Query("SELECT * FROM users WHERE id = :id AND TRIM(password_hash) != '' LIMIT 1")
+    suspend fun getLocalUserById(id: String): User?
 
     @Query("SELECT COUNT(*) FROM users")
     suspend fun getUserCount(): Int
 
+    @Query("SELECT COUNT(*) FROM users WHERE TRIM(password_hash) != ''")
+    suspend fun getLocalUserCount(): Int
+
+    @Query("SELECT COUNT(*) FROM logs WHERE user_id = :userId")
+    suspend fun countLogsForUser(userId: String): Int
+
     @Query("SELECT * FROM users ORDER BY username ASC")
     fun getAllUsers(): Flow<List<User>>
 
+    @Query("SELECT * FROM users WHERE TRIM(password_hash) != '' ORDER BY username ASC")
+    fun getAllLocalUsers(): Flow<List<User>>
+
     @Query("SELECT user_id FROM logs GROUP BY user_id ORDER BY COUNT(*) DESC LIMIT 1")
     suspend fun getPrimaryLogOwnerUserId(): String?
+
+    @Query("""
+        SELECT logs.user_id FROM logs
+        INNER JOIN users ON logs.user_id = users.id
+        WHERE TRIM(users.password_hash) != ''
+        GROUP BY logs.user_id
+        ORDER BY COUNT(*) DESC
+        LIMIT 1
+    """)
+    suspend fun getPrimaryLocalLogOwnerUserId(): String?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertUser(user: User): Long
 
     @Update
     suspend fun updateUser(user: User)
+
+    @Transaction
+    suspend fun createLocalUserHandlingLegacyMirror(
+        username: String,
+        passwordHash: String,
+        mustChangePassword: Boolean
+    ): User? {
+        if (getLocalUserByUsernameIgnoreCase(username) != null) {
+            return null
+        }
+        val legacyMirror = getCloudMirrorUserByUsernameIgnoreCase(username)
+        if (legacyMirror != null) {
+            return if (countLogsForUser(legacyMirror.id) == 0) {
+                deleteUserAndData(legacyMirror.id)
+                val newUser = User(
+                    username = username,
+                    passwordHash = passwordHash,
+                    mustChangePassword = mustChangePassword
+                )
+                insertUser(newUser)
+                newUser
+            } else {
+                val upgraded = legacyMirror.copy(
+                    username = username,
+                    passwordHash = passwordHash,
+                    mustChangePassword = mustChangePassword
+                )
+                updateUser(upgraded)
+                upgraded
+            }
+        }
+        val newUser = User(
+            username = username,
+            passwordHash = passwordHash,
+            mustChangePassword = mustChangePassword
+        )
+        insertUser(newUser)
+        return newUser
+    }
 
     @Query("SELECT file_path FROM log_attachments WHERE user_id = :userId")
     suspend fun getAllAttachmentPathsForUser(userId: String): List<String>
